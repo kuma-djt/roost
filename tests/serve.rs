@@ -189,6 +189,24 @@ fn a_page_waiting_for_news_hears_a_change_at_once_and_otherwise_in_a_second() {
 }
 
 #[test]
+fn a_recording_is_moved_and_the_page_hears_of_it_with_the_version_still_going_up() {
+    let roost = Roost::recording(read(DEMO), path("moved"), 0).unwrap();
+    let (_, late) = ask(&roost, "GET", "/api/view", "", 100);
+    let first = late["source"]["recording"]["first_ms"].as_u64().unwrap();
+    let to = json!({"at_ms": first + 20_000, "paused": true}).to_string();
+    let (status, early) = ask(&roost, "PUT", "/api/playback", &to, 100);
+    assert_eq!((status, &early["source"]["recording"]["at_ms"]), ("200 OK", &json!(first + 20_000)));
+    assert!(early["version"].as_u64() > late["version"].as_u64());
+    assert_eq!(ask(&roost, "PUT", "/api/playback", r#"{"speed": 7}"#, 100).0, "422 Unprocessable Content");
+}
+
+#[test]
+fn a_live_feed_cannot_be_paused() {
+    let roost = Roost::live(&[], path("live-playback")).unwrap();
+    assert_eq!(ask(&roost, "PUT", "/api/playback", r#"{"paused": true}"#, 0).0, "409 Conflict");
+}
+
+#[test]
 fn a_tracks_record_is_the_one_its_position_came_from_as_pidgin_gave_it() {
     let roost = Roost::recording(read(DEMO), path("record"), 0).unwrap();
     ask(&roost, "GET", "/api/view", "", 0);
