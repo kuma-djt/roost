@@ -292,7 +292,7 @@ fn a_detection_is_on_its_sensors_row_and_never_a_track() {
     let v = view(&[pidgin("sapient", "radar-range-bearing-true")], &Settings::default());
     assert_eq!((v.tracks.len(), v.no_position, v.not_tracks, v.sensors.len()), (0, 0, 0, 1));
     let s = &v.sensors[0];
-    assert_eq!((s.radar, s.count, s.no_place, s.more, s.quiet), (true, 1, 0, false, false));
+    assert_eq!((s.modality.as_deref(), s.count, s.no_place, s.more, s.quiet), (Some("radar"), 1, 0, false, false));
     let label = s.drawn[0].label.as_ref().unwrap();
     assert_eq!((label.text.as_str(), label.confidence), ("UAV", Some(0.8)));
     // Pidgin's fixture puts it 1,500 m from the sensor on 045, looking up 2 degrees: 1,499 m along the ground.
@@ -338,6 +338,7 @@ fn a_radio_direction_is_turned_by_the_way_its_sensor_faces() {
         detection["sensor"]["heading"]["value_deg"] = json!(heading);
         detection["bearing"]["azimuth_deg"] = json!(azimuth);
         let v = view(&[line], &around(0.0, 0.0));
+        assert_eq!(v.sensors[0].modality.as_deref(), Some("rf"));
         let Mark::Between { ends: [a, b], .. } = v.sensors[0].drawn[0].mark else { panic!("a direction") };
         assert_eq!(a, b, "no error was sent, so it is one line");
         a.bearing_deg
@@ -345,6 +346,19 @@ fn a_radio_direction_is_turned_by_the_way_its_sensor_faces() {
     for (heading, azimuth, bearing) in [(40.0, 75.0, 115.0), (270.0, 312.0, 222.0), (90.0, 0.0, 90.0)] {
         assert!((toward(heading, azimuth) - bearing).abs() < 1e-6, "{heading} and {azimuth}");
     }
+}
+
+#[test]
+fn a_signal_nobody_classed_goes_by_its_frequency() {
+    let label = |hz: f64| {
+        let mut line = pidgin("krakensdr", "uca-moving");
+        line["outcomes"][0]["envelope"]["detection"]["signal"]["center_freq_hz"] = json!(hz);
+        view(&[line], &Settings::default()).sensors[0].drawn[0].label.as_ref().unwrap().text.clone()
+    };
+    assert_eq!(
+        [433_920_000.0, 2_437_000_000.0, 27_500.0, 187.5].map(label),
+        ["433.92 MHz", "2.437 GHz", "27.5 kHz", "187.5 Hz"]
+    );
 }
 
 #[test]

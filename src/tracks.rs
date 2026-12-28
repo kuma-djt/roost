@@ -58,7 +58,8 @@ struct Track {
 #[derive(Debug)]
 struct Sensor {
     feed: String,
-    radar: bool,
+    /// How it senses, in Pidgin's word: `radar`, `rf`, `acoustic`.
+    modality: Option<String>,
     at: Option<Point>,
     heard_ms: u64,
     /// Oldest first, one for each ID.
@@ -179,7 +180,7 @@ pub struct Drawn {
 pub struct ShownSensor {
     pub id: String,
     pub feed: String,
-    pub radar: bool,
+    pub modality: Option<String>,
     /// None when nothing says where the sensor is, or while the map has no middle.
     pub at: Option<Spot>,
     /// Seconds since its last detection.
@@ -272,12 +273,12 @@ impl Tracks {
         };
         let sensor = self.sensors.entry(id.unwrap_or(feed).into()).or_insert_with(|| Sensor {
             feed: feed.clone(),
-            radar: false,
+            modality: None,
             at: None,
             heard_ms: at_ms,
             detections: Vec::new(),
         });
-        sensor.radar |= present(&d.modality) == Some("radar");
+        sensor.modality = sensor.modality.take().or(present(&d.modality).map(String::from));
         sensor.at = at.or(sensor.at);
         sensor.heard_ms = at_ms;
         sensor.detections.retain(|old| old.id != e.identity.entity_id);
@@ -382,7 +383,7 @@ impl Tracks {
             .map(|(id, s, detections)| ShownSensor {
                 id: id.clone(),
                 feed: s.feed.clone(),
-                radar: s.radar,
+                modality: s.modality.clone(),
                 at: center.zip(s.at).map(|(center, at)| spot(center, at)),
                 age_s: now_ms.saturating_sub(s.heard_ms) / 1000,
                 quiet: quiet(&s.feed, s.heard_ms),
@@ -466,9 +467,14 @@ fn position(v: &Tri<Position>) -> Option<Point> {
     }
 }
 
-/// The class the source was surest of; the first it named, when it gave no confidence.
+/// The class the source was surest of; the first it named, when it gave no confidence. A signal
+/// nobody classed goes by its frequency.
 fn label(d: &Detection) -> Option<Label> {
-    let Tri::Present(classes) = &d.classes else { return None };
+    let Tri::Present(classes) = &d.classes else {
+        let Tri::Present(signal) = &d.signal else { return None };
+        let Tri::Present(hz) = signal.center_freq_hz else { return None };
+        return Some(Label { text: frequency(hz), confidence: None });
+    };
     let labels = classes.iter().map(|c| {
         let confidence = match c.confidence {
             Tri::Present(v) => Some(v),
@@ -477,6 +483,13 @@ fn label(d: &Detection) -> Option<Label> {
         Label { text: c.label.clone(), confidence }
     });
     labels.reduce(|best, next| if next.confidence > best.confidence { next } else { best })
+}
+
+/// A frequency as a radio's dial has it, to a thousandth of its unit.
+fn frequency(hz: f64) -> String {
+    let (size, unit) =
+        [(1e9, "GHz"), (1e6, "MHz"), (1e3, "kHz")].into_iter().find(|u| hz >= u.0).unwrap_or((1.0, "Hz"));
+    format!("{} {unit}", (hz / size * 1000.0).round() / 1000.0)
 }
 
 /// Where the target is, or the best the source said about it. A direction counts only from true

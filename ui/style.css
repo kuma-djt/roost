@@ -141,6 +141,7 @@ dialog li { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap
 
 @media (max-width: 1000px) {
   #look:not(.unmeasured) .height { display: none; } /* range and bearing need the room */
+  #sensing .from-here { display: none; } /* a sensor's name needs the room more */
   #sentence { font-size: 30px; }
   .ask-side { padding: 20px 24px; gap: 16px; }
   .finish { bottom: -20px; }

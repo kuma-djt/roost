@@ -17,6 +17,10 @@ const KINDS = {
   remoteid: { one: "Remote ID drone", many: "Remote ID drones", shape: "drone" },
   cat048: { many: "radar detections" },
   sapient: { many: "sensor detections" },
+  krakensdr: { many: "KrakenSDR radio signals" },
+  batear: { many: "Batear sound alarms" },
+  "batear-wired": { many: "wired Batear sound alarms" },
+  volanti: { many: "VolAnti sound alarms" },
 };
 const kind = (feed) => KINDS[feed] ?? { one: feed, many: feed, shape: "other" };
 const SHAPES = {
@@ -148,12 +152,13 @@ function replace(parent, ...children) {
 }
 
 const nameOf = (t) => t.name ?? `${kind(t.feed).one} ${t.native_id}`;
+const SENSORS = { radar: "Radar", rf: "Radio sensor", acoustic: "Sound sensor" };
 /** Pidgin's ID for a sensor, without the feed's name, and a long one cut to what tells two apart. */
 const sensorName = (s) => {
   const id = s.id.replace(`${s.feed}:`, "");
-  return `${s.radar ? "Radar" : "Sensor"} ${/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id) ? id.slice(0, 8) : id}`;
+  return `${SENSORS[s.modality] ?? "Sensor"} ${/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id) ? id.slice(0, 8) : id}`;
 };
-const labelOf = ({ text, confidence }) => (confidence === null ? text : `${text}, ${Math.round(confidence * 100)}%`);
+const labelOf = ({ text, confidence }) => text.replaceAll("_", " ") + (confidence === null ? "" : `, ${Math.round(confidence * 100)}%`);
 const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const km = (n) => (n < 100 ? n.toFixed(1) : n.toFixed(0)) + " km";
 const degrees = (n) => `${String(Math.round(n) % 360).padStart(3, "0")}°`;
@@ -442,7 +447,7 @@ function drawMap(box, labels) {
     const crosses = sensed.flatMap((s) => s.crosses).map(({ x, y }) => ({ x: x - 6, y: y - 6, w: 12, h: 12 }));
     /** Write a name beside a place, clear of the crosses: a detection's always, the others' if it can be. What finds no room is left out. */
     const label = (name, { x, y }, gap, east = false, look = "") => {
-      const long = name.length * 9.5 + 4;
+      const long = name.length * (look ? 8.5 : 9.5) + 4; // what was sensed is in lighter letters
       const [right, left, below, above] = [
         { x: x + gap, y: y - 9 }, { x: x - gap - long, y: y - 9, anchor: "end" },
         { x: x - long / 2, y: y + gap - 4, anchor: "middle" }, { x: x - long / 2, y: y - gap - 16, anchor: "middle" },
