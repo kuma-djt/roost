@@ -272,8 +272,8 @@ impl Tracks {
     fn detection(&mut self, at_ms: u64, e: &Envelope, d: &Detection) {
         let feed = &e.source.system;
         let (id, at) = match &d.sensor {
-            Tri::Present(s) => (present(&s.id), position(&s.position)),
-            Tri::Unknown | Tri::Absent => (None, None),
+            Tri::Present(s) => (present(&s.id), &s.position),
+            Tri::Unknown | Tri::Absent => (None, &Tri::Absent),
         };
         let sensor = self.sensors.entry(id.unwrap_or(feed).into()).or_insert_with(|| Sensor {
             feed: feed.clone(),
@@ -283,7 +283,10 @@ impl Tracks {
             detections: Vec::new(),
         });
         sensor.modality = sensor.modality.take().or(present(&d.modality).map(String::from));
-        sensor.at = at.or(sensor.at);
+        // Unknown is not the same as unsaid: a sensor that lost its GPS is no longer where it was.
+        if !matches!(at, Tri::Absent) {
+            sensor.at = position(at);
+        }
         sensor.heard_ms = at_ms;
         sensor.detections.retain(|old| old.id != e.identity.entity_id);
         if sensor.detections.len() == KEPT {

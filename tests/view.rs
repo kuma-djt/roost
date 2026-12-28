@@ -362,9 +362,20 @@ fn a_sensor_that_only_noticed_something_is_where_it_is_drawn() {
         assert_eq!((Some(at), s.no_place), (s.at, 0), "{fixture}");
         assert!(s.drawn[0].label.as_ref().unwrap().text.ends_with(says), "{fixture}: {s:?}");
     }
-    // KrakenSDR's zeros for no GPS fix are no place at all.
-    let lost = view(&[pidgin("krakensdr", "no-gps-fix")], &Settings::default());
-    assert_eq!((lost.sensors[0].no_place, lost.sensors[0].drawn.len()), (1, 0));
+}
+
+#[test]
+fn a_sensor_that_lost_its_position_is_not_left_at_its_old_one() {
+    // KrakenSDR's zeros for no GPS fix, which Pidgin reads as unknown.
+    let lost = later(pidgin("krakensdr", "no-gps-fix"), 5);
+    let v = view(&[pidgin("krakensdr", "uca-moving"), lost.clone()], &around(30.0, -97.0));
+    let s = &v.sensors[0];
+    assert_eq!((v.sensors.len(), s.at, s.count, s.no_place, s.drawn.len()), (1, None, 2, 1, 1));
+    // One that only leaves its position out is still where it was.
+    let mut silent = lost;
+    silent["outcomes"][0]["envelope"]["detection"]["sensor"].as_object_mut().unwrap().remove("position");
+    let v = view(&[pidgin("krakensdr", "uca-moving"), silent], &around(30.0, -97.0));
+    assert_eq!((v.sensors[0].at.is_some(), v.sensors[0].no_place), (true, 0));
 }
 
 #[test]
