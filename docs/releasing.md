@@ -7,10 +7,10 @@ A release is a version tag. Pushing one runs [release.yml](../.github/workflows/
 3. `main` is green. Tag that commit and push the tag:
 
    ```sh
-   git tag -a v0.1.0 -m "Roost v0.1.0 (alpha)" <commit>
-   git push origin v0.1.0
+   git tag -a v<version> -m "Roost v<version> (alpha)" <commit>
+   git push origin v<version>
    ```
 
 4. Open the draft on the releases page. Read the notes, check that both archives and `SHA256SUMS` are there, and publish it.
 
-To undo before publishing, delete the draft and the tag (`git push origin :refs/tags/v0.1.0`).
+To undo before publishing, delete the draft and the tag (`git push origin :refs/tags/v<version>`).
