@@ -649,6 +649,7 @@ function drawLook() {
   const off = drawMap($("map"), true);
   $("look").classList.toggle("unmeasured", !measured());
   drawPlayer(recording);
+  drawMoving(tracks.filter((t) => t.inside && !t.quiet));
   drawRows(tracks.filter((t) => t.inside));
   drawSensors(sensors);
   const outside = tracks.filter((t) => !t.inside).length;
@@ -665,6 +666,22 @@ function drawLook() {
   ].filter(Boolean);
   replace($("note"), notes.join(" ") + " ", ...(refused ? [el("button", { class: "quiet-button", "data-key": "why", onclick: showWhy }, "See why")] : []));
 }
+
+/** Say in a line what is moving, of the tracks still heard in this view. One that sent no speed is not guessed at. */
+function drawMoving(tracks) {
+  const kinds = Map.groupBy(tracks.filter((t) => t.speed_mps > MOVING), (t) => kind(t.feed).many);
+  const moving = [...kinds].sort(([a], [b]) => a.localeCompare(b));
+  const silent = tracks.filter((t) => t.speed_mps === null).length;
+  const said = [];
+  if (moving.length) {
+    const alone = moving.length === 1 && moving[0][1].length === 1;
+    said.push(`${and(moving.map(([many, all]) => count(all.length, oneOf(all[0].feed), many)))} ${alone ? "is" : "are"} moving in this view.`);
+  } else if (tracks.length > silent) said.push("Nothing is seen moving in this view.");
+  if (silent) said.push(`${count(silent, "track")} sent no speed.`);
+  const words = said.join(" ");
+  if ($("moving").textContent !== words) $("moving").textContent = words;
+}
+const MOVING = 0.5; // metres a second, about a knot; slower is what a still thing's position jitters by
 
 // ---- The recording
 

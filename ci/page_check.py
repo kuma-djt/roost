@@ -217,6 +217,7 @@ def main():
         check("sliding goes to that moment, forward and back, and the tracks with it",
               "slide(1); await until(() => text('play') === 'Play again' && tracks().length - live() === 1); slide(0.5);"
               "await until(() => live() === 10); return [seconds(), text('play')]", [90, "Play"])
+        check("one line says what is moving", "return text('moving')", "4 aircraft, 4 boats and 2 drones are moving in this view.")
         check("only tracks whose source says they are inexact get a circle bigger than their mark",
               "return document.querySelectorAll('#map .exact').length", 1)
         check("a tapped track opens in view and says how exact it is",
