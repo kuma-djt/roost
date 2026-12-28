@@ -2,8 +2,8 @@
 
 Made-up aircraft are sent over UDP once a second, as readsb does, to a real `pidgin-adapt --listen`
 that fills Roost's pipe. A real Chromium shows the page. One extra aircraft jumps now and then, and
-the test times how long each jump takes to arrive. Nothing leaves this machine. Run from the repo
-root, with release builds:
+the test times how long each jump takes to arrive. Then it plays a recording of the same aircraft and
+goes from moment to moment of it. Nothing leaves this machine. Run from the repo root, with release builds:
 
   python3 ci/speed.py path/to/roost path/to/pidgin-adapt [--browser chromium] [--tracks 100,500]
                       [--window] [--slow 4] [--maps folder --at 32.7,-117.17]
@@ -11,7 +11,7 @@ root, with release builds:
 --window opens a real browser window, which is the number to trust on a machine with a screen;
 without it the browser draws off screen. --slow slows only the page's scripts, by that many times.
 --maps gives Roost a folder of street map files, and --at puts the aircraft over one of them.
-It takes about 40 seconds for each number of tracks, and prints one table.
+It takes about a minute for each number of tracks, and prints one table.
 """
 
 import argparse
@@ -40,7 +40,8 @@ PROBE = "~ffffff"
 SAMPLES = 20
 # The owner's, 2026-12-23: on a Raspberry Pi 5 with 100 tracks. Judge them by the slower number.
 TARGETS = {"MESSAGE TO SCREEN": "250 ms", "page opened to first view": "1000 ms",
-           "tap an answer, preview redrawn": "100 ms", "tap Show my view, saved and drawn": "100 ms"}
+           "tap an answer, preview redrawn": "100 ms", "tap Show my view, saved and drawn": "100 ms",
+           "tap a track, its row open": "100 ms", "tap See the record, shown": "100 ms"}
 running = []
 
 
@@ -88,23 +89,30 @@ class Feed:
                 "lat": round(self.at[0] + north / 111.2, 6),
                 "lon": round(self.at[1] + east / (111.2 * math.cos(math.radians(self.at[0]))), 6), "seen_pos": 0.1}
 
-    def send(self, aircraft):
+    def messages(self, aircraft):
         for i in range(0, len(aircraft), 50):  # under the largest datagram
-            self.out.sendto(json.dumps({"now": time.time(), "messages": 1, "aircraft": aircraft[i:i + 50]}).encode(),
-                            ("127.0.0.1", UDP))
+            yield json.dumps({"now": time.time(), "messages": 1, "aircraft": aircraft[i:i + 50]}).encode()
 
-    def tick(self):
-        """Send everyone's report, if a second has passed."""
-        if time.monotonic() < self.next:
-            return
-        self.next = time.monotonic() + 1
+    def send(self, aircraft):
+        for message in self.messages(aircraft):
+            self.out.sendto(message, ("127.0.0.1", UDP))
+
+    def flock(self):
+        """Where everyone is a second later."""
         self.t += 1
         flock = []
         for i in range(self.count):
             far, turn = 10 + 85 * (i * 0.618 % 1), i * 2.4 + self.t * 0.002
             flock.append(self.aircraft(f"~{i:06x}", far * math.sin(turn), far * math.cos(turn),
                                        round(math.degrees(turn) + 90) % 360))
-        self.send(flock)
+        return flock
+
+    def tick(self):
+        """Send everyone's report, if a second has passed."""
+        if time.monotonic() < self.next:
+            return
+        self.next = time.monotonic() + 1
+        self.send(self.flock())
 
     def jump(self):
         """Move the extra aircraft to a range the page has not shown. Returns the time and the new range."""
@@ -227,11 +235,37 @@ globalThis.views = () => times(async () => {
   await settled();
   return timed(() => one('#show-view').click(), () => !one('#look').hidden);
 });
+const names = () => [...document.querySelectorAll('#rows .row-button')];
+globalThis.tracks = () => times(async (i) => {
+  const name = names()[i % 2];
+  return timed(() => name.click(), () => name.closest('tr').nextSibling?.matches('.opened'));
+});
+// One track's row is left open by the taps on tracks.
+globalThis.records = () => times(async () => {
+  const took = await timed(() => one('.opened button').click(), () => one('#record').open);
+  one('#record').close();
+  return took;
+});
+// Slides forward and back between ten moments. In each second the extra aircraft is at its own distance.
+globalThis.moments = async (seconds) => {
+  one('#play').click();
+  await until(() => one('#play').textContent === 'Play');
+  const slider = one('#moment');
+  const extra = names().find((b) => b.title.endsWith('PROBE')).closest('tr');
+  return times((i) => {
+    const second = Math.floor(seconds * (i % 2 ? 0.05 * i : 1 - 0.05 * (i + 1)));
+    return timed(() => {
+      slider.value = Number(slider.min) + second * 1000;
+      slider.dispatchEvent(new Event('input'));
+      slider.dispatchEvent(new Event('change'));
+    }, () => extra.children[1].textContent === (2 + second * 0.2).toFixed(1) + ' km');
+  });
+};
 globalThis.nights = () => times(async () => {
   const before = one('#map canvas');
   return timed(() => one('#night').click(), () => one('#map canvas') !== before);
 });
-"""
+""".replace("PROBE", PROBE)
 
 
 def view():
@@ -286,6 +320,39 @@ def pidgin_alone(args, folder, count):
         times.append((time.time() - began) * 1000)
     end(process)
     return times
+
+
+def play_back(args, folder, count):
+    """Go from moment to moment of a recording Pidgin made of the same aircraft, reporting once a second."""
+    step("making a recording", 180)
+    seconds, feed, made = min(300, 30000 // count), Feed(count, args.at), folder / "recording.jsonl"
+    context = json.loads((folder / "context.json").read_text())
+    with open(made, "wb") as out:
+        for second in range(seconds):
+            context["received_at"]["s"] = demo.START + second
+            (folder / "then.json").write_text(json.dumps(context))
+            messages = feed.messages([feed.aircraft(PROBE, 0, 2 + second * 0.2, 0), *feed.flock()])
+            files = [folder / f"message-{i}" for i, _ in enumerate(range(0, count + 1, 50))]
+            for file, message in zip(files, messages):
+                file.write_bytes(message)
+            run = [args.pidgin, "--adapter", "adsb", "--registry", demo.REGISTRY, "--context", folder / "then.json", *files]
+            out.write(subprocess.run(run, check=True, capture_output=True).stdout)
+    step("playing the recording", 120)
+    roost = start([args.roost, "--registry", demo.REGISTRY, "--settings", folder / "roost.json", "--port", PORT,
+                   made], stdout=subprocess.PIPE)
+    roost.stdout.readline()  # it has read the recording once it says where to look
+    browser = Browser(args.browser, folder, args.window, args.slow)
+    browser.call("Page.navigate", url=ROOST)
+    while not browser.run("document.readyState === 'complete' && Boolean(document.querySelector('#rows tr'))"):
+        time.sleep(0.002)
+    browser.run(PAGE + TAPS)
+    took = ms(browser.run(f"moments({seconds})"))
+    memory = memory_mb(roost)
+    for process in (browser.process, roost):
+        end(process)
+    return {"go to another moment of a recording": took,
+            "that recording, and Roost's memory with it":
+                f"{seconds} s, {made.stat().st_size / 1e6:.0f} MB, {memory:.0f} MB"}
 
 
 def measure(args, folder, count):
@@ -371,11 +438,13 @@ def measure(args, folder, count):
     browser.run(TAPS)
     row["tap an answer, preview redrawn"] = ms(browser.run("answers()"))
     row["tap Show my view, saved and drawn"] = ms(browser.run("views()"))
+    row["tap a track, its row open"] = ms(browser.run("tracks()"))
+    row["tap See the record, shown"] = ms(browser.run("records()"))
     if browser.run("Boolean(document.querySelector('#map canvas'))"):
         row["tap Night, the map's ground drawn"] = ms(browser.run("nights()"))
     for process in (browser.process, adapt, roost):
         end(process)
-    return row
+    return row | play_back(args, folder, count)
 
 
 def main():
