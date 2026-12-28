@@ -43,6 +43,7 @@
       <div class="map" id="map"></div>
     </div>
     <section class="list" aria-label="Tracks, nearest first, then sensors">
+      <p id="moving"></p>
       <table>
         <thead><tr>
           <th scope="col">Name</th><th scope="col" class="from-here">Range</th><th scope="col" class="from-here">Bearing</th>
@@ -60,11 +61,23 @@
       <p id="note"></p>
     </section>
   </div>
+  <section id="player" aria-label="Playing the recording" hidden>
+    <button id="play" class="outline-button">Pause</button>
+    <div id="speeds" role="group" aria-label="Speed"></div>
+    <input id="moment" type="range" step="1000" aria-label="Moment in the recording">
+    <span id="clock"></span>
+  </section>
 </main>
 
 <dialog id="why" aria-labelledby="why-title">
   <h2 id="why-title">What was rejected</h2>
   <ul id="reasons"></ul>
+  <form method="dialog"><button class="outline-button">Close</button></form>
+</dialog>
+
+<dialog id="record" aria-labelledby="record-title">
+  <h2 id="record-title"></h2>
+  <div class="scroll" id="record-parts"></div>
   <form method="dialog"><button class="outline-button">Close</button></form>
 </dialog>
 </body>

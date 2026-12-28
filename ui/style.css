@@ -90,7 +90,17 @@ header {
 #map-notes { padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 15px; }
 #map-notes p { margin: 0; }
 .unmeasured .from-here { display: none; }
-.list { padding: 8px 16px; border-left: 1px solid var(--line); overflow-y: auto; }
+.list { padding: 8px 16px; border-left: 1px solid var(--line); overflow-y: auto; scroll-padding-top: 44px; }
+#player {
+  padding: 8px 24px; display: flex; align-items: center; gap: 16px; border-top: 1px solid var(--line); background: var(--tint);
+}
+#play { min-width: 132px; padding: 0 10px; } /* its widest words, so nothing beside it moves */
+#speeds { display: flex; }
+#speeds button { min-width: 52px; min-height: 48px; padding: 0 6px; border: 1px solid var(--line); background: var(--panel); font-weight: 700; }
+#speeds button + button { border-left: 0; }
+#speeds [aria-pressed="true"] { border-color: var(--mark); background: var(--mark); color: var(--on-mark); }
+#moment { flex: 1; min-width: 0; height: 48px; margin: 0; accent-color: var(--mark); }
+#clock { white-space: nowrap; }
 
 table { width: 100%; border-collapse: separate; border-spacing: 0; }
 th, td { height: 43px; padding: 0 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); font-weight: 400; }
@@ -106,6 +116,11 @@ tbody th { padding: 0; width: 100%; max-width: 0; }
 .row-button svg { flex: none; }
 tr.picked > * { background: var(--tint); }
 .soft { color: var(--muted); }
+.opened td { height: auto; padding: 0 8px 0 40px; text-align: left; white-space: normal; }
+.opened span { margin-right: 12px; }
+tr:has(+ .opened) > * { border-bottom-color: transparent; }
+#moving { margin: 0; padding: 8px 8px 10px; font-size: 18px; font-weight: 700; }
+#moving:empty { display: none; }
 #note { margin: 0; padding: 12px 8px; font-size: 15px; color: var(--muted); }
 #note button { min-height: 0; padding: 0; font-size: 15px; }
 
@@ -125,6 +140,9 @@ tr.picked > * { background: var(--tint); }
 .quiet .cross:not(.under), .quiet .wedge, .quiet .away { stroke-opacity: 0.45; }
 .mast { cursor: pointer; }
 #sensing { margin-top: 16px; }
+/* A sensor's distance is dashed and empty; how exact a track is, solid and filled. */
+.exact { fill: var(--ink); fill-opacity: 0.1; stroke: var(--ink); stroke-width: 1.3; pointer-events: none; }
+.exact.quiet { fill-opacity: 0.04; stroke-opacity: 0.45; }
 .ring { fill: none; stroke: var(--line); stroke-width: 1.4; }
 .here { fill: var(--paper); stroke: var(--ink); stroke-width: 2; }
 .picked-ring { fill: none; stroke: var(--mark); stroke-width: 3; }
@@ -137,9 +155,16 @@ tr.picked > * { background: var(--tint); }
 dialog { max-width: 640px; padding: 28px; border: 1px solid var(--ink); border-radius: 8px; background: var(--panel); color: var(--ink); }
 /* Only the reasons scroll, so the title and Close are always in view. */
 dialog[open] { display: flex; flex-direction: column; }
-dialog ul { overflow-y: auto; }
+dialog ul, dialog .scroll { overflow-y: auto; }
 dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 dialog ul { margin: 16px 0 24px; padding: 0; list-style: none; }
+dialog .scroll { width: 580px; max-width: 100%; margin: 8px 0 20px; }
+dialog h3 { margin: 16px 0 6px; font-size: 16px; }
+dialog p { margin: 8px 0; }
+dialog pre {
+  margin: 0; padding: 10px 12px; border-radius: 4px; background: var(--paper); font-size: 14px; line-height: 1.45;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
 dialog li { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 
 @media (max-width: 1000px) {
@@ -153,6 +178,12 @@ dialog li { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap
   .list { padding: 8px 4px; }
   th, td { padding: 0 6px; }
   .row-button { gap: 4px; padding: 0 4px; font-size: 15px; }
+  .opened td { padding: 0 6px 0 32px; }
+  #moving { padding: 4px 8px; font-size: 16px; }
+  #player { padding: 4px 12px; gap: 8px; }
+  #play { min-width: 108px; font-size: 16px; }
+  #speeds button { min-width: 44px; }
+  #clock { font-size: 15px; }
 }
 /* The Raspberry Pi's own touch screen is 800 by 480. */
 @media (max-height: 560px) {
@@ -162,6 +193,8 @@ dialog li { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap
   #choices { gap: 8px; }
   .finish { bottom: -12px; padding: 8px 0; column-gap: 8px; }
   .finish span { display: none; }
+  dialog { padding: 14px 20px; }
+  dialog .scroll { margin: 0 0 12px; } /* so some of what is further down shows that there is more */
   .choice { flex-direction: row; gap: 8px; min-width: 0; min-height: 48px; padding: 4px 12px; }
   .choice[aria-pressed="true"] { padding: 2px 10px; }
   .choice strong { font-size: 18px; }
@@ -173,5 +206,6 @@ dialog li { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap
   #preview { display: none; }
   .both { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
   .list { border-left: 0; border-top: 1px solid var(--line); }
-  header, .header-side { flex-wrap: wrap; }
+  header, .header-side, #player { flex-wrap: wrap; }
+  #moment { flex-basis: 100%; }
 }

@@ -1,5 +1,6 @@
-//! The page, on this machine only. Four things can be asked for: the page's own files, the view, a
-//! piece of a map file, and a change to the settings file. Live feeds are read from pipes another
+//! The page, on this machine only. What can be asked for: the page's own files, the view, one track's
+//! record, a piece of a map file, a change to the settings file, and, when a recording is what plays,
+//! to pause it, change its speed or go to another moment of it. Live feeds are read from pipes another
 //! program fills; nothing here can send to a feed or reach another machine.
 
 use std::fs::{self, File};
@@ -11,9 +12,11 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use pidgin_core::Registry;
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::maps::Maps;
+use crate::playback::{Change, Playback};
 use crate::read::{self, Event, Heard};
 use crate::settings::{self, Settings};
 use crate::tracks::Tracks;
@@ -46,8 +49,7 @@ pub struct Roost {
 
 /// Where the records come from.
 enum Source {
-    /// Played at the speed it was heard, from `started_ms`.
-    Recording { events: Vec<Event>, played: usize, started_ms: u64 },
+    Recording(Playback),
     /// One pipe for each running `pidgin-adapt`.
     Live(Vec<Pipe>),
 }
@@ -78,9 +80,8 @@ pub struct Answer {
 
 impl Roost {
     /// Play recordings, starting at `now_ms`. `events` may come from several, in any order.
-    pub fn recording(mut events: Vec<Event>, settings: PathBuf, now_ms: u64) -> io::Result<Roost> {
-        events.sort_by_key(|e| e.at_ms);
-        Roost::new(Source::Recording { events, played: 0, started_ms: now_ms }, settings)
+    pub fn recording(events: Vec<Event>, settings: PathBuf, now_ms: u64) -> io::Result<Roost> {
+        Roost::new(Source::Recording(Playback::new(events, now_ms)), settings)
     }
 
     /// Show live feeds. [`Roost::follow`] reads each pipe.
@@ -119,7 +120,7 @@ impl Roost {
     pub fn follow(&self, n: usize, registry: &Registry) -> io::Result<()> {
         let path = match &self.state().source {
             Source::Live(pipes) => pipes[n].path.clone(),
-            Source::Recording { .. } => return Ok(()),
+            Source::Recording(_) => return Ok(()),
         };
         loop {
             let ended = self.until_closed(n, &path, registry);
@@ -146,8 +147,8 @@ impl Roost {
     /// Wait until there is something newer than `version`, or [`HOLD`] has passed. Others are
     /// answered meanwhile: waiting gives up the lock.
     fn wait(&self, version: u64) {
-        let until = Instant::now() + HOLD;
         let mut state = self.state();
+        let until = Instant::now() + HOLD / state.pace();
         loop {
             let next = state.play(now_ms());
             let left = until.saturating_duration_since(Instant::now());
@@ -180,6 +181,13 @@ impl Roost {
                 Ok(settings) => state.view(&settings, &self.maps, now_ms),
                 Err(problems) => refused(problems),
             },
+            ("POST", "/api/record") => {
+                let id = serde_json::from_slice::<Value>(body).unwrap_or_default();
+                match id["id"].as_str().and_then(|id| state.tracks.record_of(id)) {
+                    Some(record) => json("200 OK", record),
+                    None => json("404 Not Found", &json!({"problems": ["that track has not been heard"]})),
+                }
+            }
             ("PUT", "/api/settings") => match settings::parse(body) {
                 Ok(settings) => match settings.save(&self.path) {
                     Ok(()) => {
@@ -196,6 +204,19 @@ impl Roost {
                         ]}),
                     ),
                 },
+                Err(problems) => refused(problems),
+            },
+            ("PUT", "/api/playback") => match Change::parse(body) {
+                Ok(change) => {
+                    let State { source: Source::Recording(playback), tracks, version, .. } = &mut *state else {
+                        return json("409 Conflict", &json!({"problems": ["a live feed cannot be paused or moved"]}));
+                    };
+                    playback.change(&change, tracks, now_ms);
+                    *version += 1;
+                    self.changed.notify_all();
+                    let settings = state.settings.clone().unwrap_or_default();
+                    state.view(&settings, &self.maps, now_ms)
+                }
                 Err(problems) => refused(problems),
             },
             ("GET", _) => match FILES.iter().find(|(p, _, _)| *p == path) {
@@ -255,17 +276,17 @@ impl Roost {
 impl State {
     /// Play a recording up to `now_ms`. Returns how long until its next record.
     fn play(&mut self, now_ms: u64) -> Duration {
-        let Source::Recording { events, played, started_ms } = &mut self.source else { return Duration::MAX };
-        let at_ms = playing_ms(events, *started_ms, now_ms);
-        while let Some(event) = events.get(*played) {
-            if event.at_ms > at_ms {
-                return Duration::from_millis(event.at_ms - at_ms);
-            }
-            self.tracks.hear(event.at_ms, &event.heard);
-            *played += 1;
-            self.version += 1;
+        let Source::Recording(playback) = &mut self.source else { return Duration::MAX };
+        self.version += playback.play(&mut self.tracks, now_ms) as u64;
+        playback.next(now_ms).unwrap_or(Duration::MAX)
+    }
+
+    /// How many times sooner than [`HOLD`] a page needs an answer: a fast recording's ages fly by.
+    fn pace(&self) -> u32 {
+        match &self.source {
+            Source::Recording(playback) if playback.fast() => 4,
+            _ => 1,
         }
-        Duration::MAX
     }
 
     fn hear(&mut self, n: usize, events: &[Event]) {
@@ -293,9 +314,9 @@ impl State {
     fn view(&mut self, settings: &Settings, maps: &Maps, now_ms: u64) -> Answer {
         self.play(now_ms);
         let (now_ms, stopped, source) = match &self.source {
-            Source::Recording { events, played, started_ms } => {
-                let now_ms = playing_ms(events, *started_ms, now_ms);
-                (now_ms, Vec::new(), json!({"recording": {"ended": *played == events.len()}}))
+            Source::Recording(playback) => {
+                let place = playback.place(now_ms);
+                (place.at_ms, Vec::new(), json!({"recording": place}))
             }
             Source::Live(pipes) => {
                 // Two receivers can share a feed; it has stopped when both have.
@@ -333,11 +354,6 @@ impl State {
     }
 }
 
-/// The time in a recording that began playing at `started_ms`.
-fn playing_ms(events: &[Event], started_ms: u64, now_ms: u64) -> u64 {
-    events.first().map_or(0, |e| e.at_ms) + now_ms.saturating_sub(started_ms)
-}
-
 /// This node's clock, the one Pidgin stamps arrivals with.
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
@@ -352,8 +368,10 @@ pub fn is_pipe(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn json(status: &'static str, body: &Value) -> Answer {
-    Answer { status, content_type: "application/json", body: body.to_string().into_bytes() }
+fn json(status: &'static str, body: &impl Serialize) -> Answer {
+    // Everything sent has text for its keys, which is all that can fail.
+    let body = serde_json::to_vec(body).unwrap_or_default();
+    Answer { status, content_type: "application/json", body }
 }
 
 fn refused(problems: Vec<String>) -> Answer {
