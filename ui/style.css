@@ -90,7 +90,17 @@ header {
 #map-notes { padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 15px; }
 #map-notes p { margin: 0; }
 .unmeasured .from-here { display: none; }
-.list { padding: 8px 16px; border-left: 1px solid var(--line); overflow-y: auto; }
+.list { padding: 8px 16px; border-left: 1px solid var(--line); overflow-y: auto; scroll-padding-top: 44px; }
+#player {
+  padding: 8px 24px; display: flex; align-items: center; gap: 16px; border-top: 1px solid var(--line); background: var(--tint);
+}
+#play { min-width: 132px; padding: 0 10px; } /* its widest words, so nothing beside it moves */
+#speeds { display: flex; }
+#speeds button { min-width: 52px; min-height: 48px; padding: 0 6px; border: 1px solid var(--line); background: var(--panel); font-weight: 700; }
+#speeds button + button { border-left: 0; }
+#speeds [aria-pressed="true"] { border-color: var(--mark); background: var(--mark); color: var(--on-mark); }
+#moment { flex: 1; min-width: 0; height: 48px; margin: 0; accent-color: var(--mark); }
+#clock { white-space: nowrap; }
 
 table { width: 100%; border-collapse: separate; border-spacing: 0; }
 th, td { height: 43px; padding: 0 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); font-weight: 400; }
@@ -153,6 +163,10 @@ dialog li { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap
   .list { padding: 8px 4px; }
   th, td { padding: 0 6px; }
   .row-button { gap: 4px; padding: 0 4px; font-size: 15px; }
+  #player { padding: 4px 12px; gap: 8px; }
+  #play { min-width: 108px; font-size: 16px; }
+  #speeds button { min-width: 44px; }
+  #clock { font-size: 15px; }
 }
 /* The Raspberry Pi's own touch screen is 800 by 480. */
 @media (max-height: 560px) {
@@ -173,5 +187,6 @@ dialog li { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap
   #preview { display: none; }
   .both { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
   .list { border-left: 0; border-top: 1px solid var(--line); }
-  header, .header-side { flex-wrap: wrap; }
+  header, .header-side, #player { flex-wrap: wrap; }
+  #moment { flex-basis: 100%; }
 }

@@ -161,6 +161,9 @@ const sensorName = (s) => {
 const labelOf = ({ text, confidence }) => text.replaceAll("_", " ") + (confidence === null ? "" : `, ${Math.round(confidence * 100)}%`);
 const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const km = (n) => (n < 100 ? n.toFixed(1) : n.toFixed(0)) + " km";
+const utc = (ms, look) => new Date(ms).toLocaleString("en-GB", { timeZone: "UTC", ...look });
+const day = (ms) => utc(ms, { day: "numeric", month: "short", year: "numeric" });
+const time = (ms) => utc(ms, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const degrees = (n) => `${String(Math.round(n) % 360).padStart(3, "0")}°`;
 const age = (s) => (s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` : `${Math.floor(s / 3600)} h`);
 /** Whether range and bearing are from somewhere a person chose, not from the middle of whatever is heard. */
@@ -594,12 +597,13 @@ function drawLook() {
   const missing = feeds.filter((f) => !f.hearing && show !== "all" && show.includes(f.feed)).map((f) => kind(f.feed).many);
   const { recording } = answer.source;
   $("hearing").textContent = [
-    ...(recording ? [recording.ended ? "Recording ended" : "Playing a recording"] : []),
-    `${recording ? "hearing" : "Hearing"} ${count(feeds.filter((f) => f.hearing).length, "feed")}`,
+    recording ? `Recording from ${day(recording.at_ms)}, not live` : `Hearing ${count(feeds.filter((f) => f.hearing).length, "feed")}`,
     ...(missing.length ? [`not hearing ${and(missing)}`] : []),
   ].join(", ");
+  $("player").hidden = !recording; // first, because it takes room from the map
   const off = drawMap($("map"), true);
   $("look").classList.toggle("unmeasured", !measured());
+  drawPlayer(recording);
   drawRows(tracks.filter((t) => t.inside));
   drawSensors(sensors);
   const outside = tracks.filter((t) => !t.inside).length;
@@ -616,6 +620,51 @@ function drawLook() {
   ].filter(Boolean);
   replace($("note"), notes.join(" ") + " ", ...(refused ? [el("button", { class: "quiet-button", "data-key": "why", onclick: showWhy }, "See why")] : []));
 }
+
+// ---- The recording
+
+const SPEEDS = [1, 10, 60];
+let sliding = false; // while a person holds the slider, it is theirs
+let wanted = null; // the moment they have slid to and Roost has not been asked for yet
+
+let playing = Promise.resolve(); // the last change asked for; the next waits for it, or a newer request would cut it off
+const play = (change) => (playing = playing.then(async () => (await ask("PUT", "/api/playback", change())) && draw()));
+
+function drawPlayer(recording) {
+  if (!recording) return;
+  const { first_ms, at_ms, last_ms, speed, paused, ended } = recording;
+  const words = ended ? "Play again" : paused ? "Play" : "Pause";
+  if ($("play").textContent !== words) $("play").textContent = words;
+  for (const button of $("speeds").children) button.ariaPressed = Number(button.dataset.speed) === speed;
+  if (sliding) return;
+  Object.assign($("moment"), { min: first_ms, max: last_ms, value: at_ms });
+  drawClock(at_ms, recording);
+}
+
+function drawClock(at_ms, { first_ms, last_ms }) {
+  const words = day(first_ms) === day(last_ms) ? [time(at_ms), ` of ${time(last_ms)} UTC`] : [`${utc(at_ms, { day: "numeric", month: "short" })} ${time(at_ms)}`, " UTC"];
+  $("clock").replaceChildren(el("strong", {}, words[0]), words[1]);
+  $("moment").ariaValueText = words[0];
+}
+
+$("speeds").append(...SPEEDS.map((n) => el("button", { "data-speed": n, onclick: () => play(() => ({ speed: n })) }, `${n}x`)));
+$("play").addEventListener("click", () =>
+  play(() => {
+    const { paused, ended } = answer.source.recording;
+    return { paused: !paused && !ended };
+  }),
+);
+$("moment").addEventListener("input", async () => {
+  pressed = 0; // drawing does not touch the slider, so the map can follow it
+  sliding = true;
+  const idle = wanted === null;
+  wanted = Number($("moment").value);
+  drawClock(wanted, answer.source.recording);
+  // One moment is asked for at a time, and the newest next.
+  for (let to = null; idle && to !== wanted; ) await play(() => ({ at_ms: (to = wanted) }));
+  if (idle) wanted = null;
+});
+$("moment").addEventListener("change", () => (sliding = false));
 
 function showWhy() {
   $("reasons").replaceChildren(...answer.view.rejected.map((r) =>

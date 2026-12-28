@@ -8,7 +8,7 @@ The demo's made-up tracks, moved to Honolulu, over a street map file (© OpenStr
 
 ## Status
 
-Early, and not fit for operational use. It reads live feeds from Pidgin on the same machine, and plays recordings of them. It has not been run on a real Raspberry Pi.
+Early, and not fit for operational use. It reads live feeds from Pidgin on the same machine, and plays recordings of them, which you can pause, speed up and move through. It has not been run on a real Raspberry Pi.
 
 ## Try it
 
@@ -53,6 +53,7 @@ To restart one feed without restarting Roost, use a named pipe: `mkfifo ais.pipe
 - **Faded tracks don't stretch the map.** When it fits everything, it fits what is still heard. A faded track past its edge stays in the list, and is counted under it.
 - **A stopped Roost looks stopped.** If Roost doesn't answer the page for about four seconds, the page says so, every track fades and the ages keep counting.
 - **An hour of silence takes a track off.** It leaves the map and the list, is counted under the list, and comes back when it is heard again. The track the map follows stays.
+- **A recording never looks live.** The page says the day it is from and that it is not live. A bar along the bottom pauses it, plays it at 1, 10 or 60 times the speed, and goes to any moment of it.
 - **Missing is said, never guessed.** A height is a number with its reference, or "not sent", "not known" or "held back". A track with no position is counted under the list, not drawn.
 - **A detection is not a track.** What a radar or a SAPIENT sensor reports is drawn by what the report knows: a cross where something is, a wedge when only its direction is known (running off the map, because the distance is not known), a dashed circle when only its distance is, and the sensor itself filled in when it only noticed something. A signal nobody classed goes by its frequency. Each sensor has one row under the tracks with how many it has reported lately; tap it to see which are its own. The words beside a cross are the source's.
 - **Nothing is dropped quietly.** What Pidgin rejected, and any record Pidgin's checks refuse here, is counted with its reason under "See why".

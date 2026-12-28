@@ -60,6 +60,12 @@
       <p id="note"></p>
     </section>
   </div>
+  <section id="player" aria-label="Playing the recording" hidden>
+    <button id="play" class="outline-button">Pause</button>
+    <div id="speeds" role="group" aria-label="Speed"></div>
+    <input id="moment" type="range" step="1000" aria-label="Moment in the recording">
+    <span id="clock"></span>
+  </section>
 </main>
 
 <dialog id="why" aria-labelledby="why-title">
