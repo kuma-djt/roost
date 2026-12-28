@@ -8,9 +8,23 @@ use roost::settings::{Center, Range, Settings, Show};
 use roost::tracks::{Mark, Reading, Tracks, View};
 use serde_json::{Value, json};
 
-/// Every format Pidgin takes in, at the commit Cargo.toml pins.
-const FEEDS: [&str; 10] =
-    ["adsb", "ais", "cat048", "cat062", "cot", "klv", "mavlink", "meshcore", "remoteid", "sapient"];
+/// Every format Pidgin takes in, as of v0.3.0.
+const FEEDS: [&str; 14] = [
+    "adsb",
+    "ais",
+    "batear",
+    "batear-wired",
+    "cat048",
+    "cat062",
+    "cot",
+    "klv",
+    "krakensdr",
+    "mavlink",
+    "meshcore",
+    "remoteid",
+    "sapient",
+    "volanti",
+];
 
 /// What Pidgin's own pidgin-adapt printed for one of its fixtures.
 fn pidgin(feed: &str, fixture: &str) -> Value {
@@ -313,6 +327,24 @@ fn a_detection_with_no_position_is_drawn_by_what_its_sensor_knows() {
     // A direction from an unnamed north is not one to draw, so what is left is the distance.
     let vague = view(&[pidgin("sapient", "radar-bearing-datum-unspecified")], &Settings::default());
     assert!(matches!(vague.sensors[0].drawn[0].mark, Mark::Away { km: 1.5, .. }));
+}
+
+#[test]
+fn a_radio_direction_is_turned_by_the_way_its_sensor_faces() {
+    let toward = |heading: f64, azimuth: f64| {
+        let mut line = pidgin("krakensdr", "uca-moving");
+        let detection = &mut line["outcomes"][0]["envelope"]["detection"];
+        detection["sensor"]["position"] = json!({"lat_deg": 0.0, "lon_deg": 0.0});
+        detection["sensor"]["heading"]["value_deg"] = json!(heading);
+        detection["bearing"]["azimuth_deg"] = json!(azimuth);
+        let v = view(&[line], &around(0.0, 0.0));
+        let Mark::Between { ends: [a, b], .. } = v.sensors[0].drawn[0].mark else { panic!("a direction") };
+        assert_eq!(a, b, "no error was sent, so it is one line");
+        a.bearing_deg
+    };
+    for (heading, azimuth, bearing) in [(40.0, 75.0, 115.0), (270.0, 312.0, 222.0), (90.0, 0.0, 90.0)] {
+        assert!((toward(heading, azimuth) - bearing).abs() < 1e-6, "{heading} and {azimuth}");
+    }
 }
 
 #[test]

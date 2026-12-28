@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pidgin_core::envelope::{Detection, Position};
+use pidgin_core::envelope::{Bearing, Detection, Position};
 use pidgin_core::{Envelope, Tri};
 use serde::Serialize;
 
@@ -490,16 +490,33 @@ fn place(e: &Envelope, d: &Detection, from: Option<Point>) -> Place {
         return Place::At(at);
     }
     let Some(from) = from else { return Place::Nowhere };
-    match (&d.bearing, &d.range) {
-        (Tri::Present(b), _) if present(&b.reference) == Some("true") => {
+    let direction = match &d.bearing {
+        Tri::Present(b) => true_azimuth(b, d).map(|azimuth_deg| (azimuth_deg, b)),
+        Tri::Unknown | Tri::Absent => None,
+    };
+    match (direction, &d.range) {
+        (Some((azimuth_deg, b)), _) => {
             let error_deg = match &b.error {
                 Tri::Present(e) => e.value_deg,
                 Tri::Unknown | Tri::Absent => 0.0,
             };
-            Place::Toward { from, azimuth_deg: b.azimuth_deg, error_deg }
+            Place::Toward { from, azimuth_deg, error_deg }
         }
         (_, Tri::Present(r)) => Place::Away { from, km: r.value_m / 1000.0 },
         _ => Place::Nowhere,
+    }
+}
+
+/// A bearing from true north: as sent, or from the sensor's own front when the record says which way
+/// that faces, as Pidgin's spec has it. None when nothing ties it to true north.
+fn true_azimuth(b: &Bearing, d: &Detection) -> Option<f64> {
+    match (present(&b.reference)?, &d.sensor) {
+        ("true", _) => Some(b.azimuth_deg),
+        ("sensor", Tri::Present(s)) => match &s.heading {
+            Tri::Present(h) if present(&h.reference) == Some("true") => Some((h.value_deg + b.azimuth_deg) % 360.0),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
