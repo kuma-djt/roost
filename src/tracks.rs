@@ -45,6 +45,7 @@ struct Fix {
     course_deg: Option<f64>,
     speed_mps: Option<f64>,
     exact_m: Reading<f64>,
+    record: Envelope,
 }
 
 #[derive(Debug, Clone)]
@@ -299,6 +300,11 @@ impl Tracks {
         sensor.detections.push(Detected { id, at_ms, label: label(d), place: place(e, d, sensor.at) });
     }
 
+    /// The record a track's position came from, as Pidgin gave it, with the source's own bytes in it.
+    pub fn record_of(&self, id: &str) -> Option<&Envelope> {
+        Some(&self.by_id.get(id)?.fix.as_ref()?.record)
+    }
+
     /// What `settings` shows at `now_ms`. Nothing more is coming from the feeds in `stopped`, so
     /// they are quiet at once.
     pub fn view(&self, settings: &Settings, now_ms: u64, stopped: &[String]) -> View {
@@ -468,7 +474,7 @@ fn fix(at_ms: u64, e: &Envelope) -> Option<Fix> {
         Tri::Present(v) => Some(v),
         Tri::Unknown | Tri::Absent => None,
     };
-    Some(Fix { at_ms, at, height, course_deg, speed_mps, exact_m: exact_m(e) })
+    Some(Fix { at_ms, at, height, course_deg, speed_mps, exact_m: exact_m(e), record: e.clone() })
 }
 
 /// How exact the source says its position is, from the fields it sent that Pidgin does not map. Pidgin

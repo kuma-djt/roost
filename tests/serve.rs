@@ -187,3 +187,19 @@ fn a_page_waiting_for_news_hears_a_change_at_once_and_otherwise_in_a_second() {
     assert!(began.elapsed() < Duration::from_millis(700), "{:?}", began.elapsed());
     fs::remove_file(file).unwrap();
 }
+
+#[test]
+fn a_tracks_record_is_the_one_its_position_came_from_as_pidgin_gave_it() {
+    let roost = Roost::recording(read(DEMO), path("record"), 0).unwrap();
+    ask(&roost, "GET", "/api/view", "", 0);
+    // This boat's name comes in a record of its own, after its position.
+    let (status, record) = ask(&roost, "POST", "/api/record", r#"{"id": "ais:999000001"}"#, 0);
+    assert_eq!(status, "200 OK");
+    let lines = DEMO.lines().map(|l| serde_json::from_str::<Value>(l).unwrap());
+    let sent: Vec<Value> =
+        lines.flat_map(|l| l["outcomes"].as_array().unwrap().clone()).map(|o| o["envelope"].clone()).collect();
+    let first =
+        sent.iter().find(|e| e["identity"]["entity_id"] == "ais:999000001" && !e["space"]["position"].is_null());
+    assert_eq!(Some(&record), first);
+    assert_eq!(ask(&roost, "POST", "/api/record", r#"{"id": "ais:1"}"#, 0).0, "404 Not Found");
+}

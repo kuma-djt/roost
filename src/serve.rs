@@ -1,5 +1,5 @@
-//! The page, on this machine only. Four things can be asked for: the page's own files, the view, a
-//! piece of a map file, and a change to the settings file. Live feeds are read from pipes another
+//! The page, on this machine only. What can be asked for: the page's own files, the view, one track's
+//! record, a piece of a map file, and a change to the settings file. Live feeds are read from pipes another
 //! program fills; nothing here can send to a feed or reach another machine.
 
 use std::fs::{self, File};
@@ -11,6 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use pidgin_core::Registry;
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::maps::Maps;
@@ -180,6 +181,13 @@ impl Roost {
                 Ok(settings) => state.view(&settings, &self.maps, now_ms),
                 Err(problems) => refused(problems),
             },
+            ("POST", "/api/record") => {
+                let id = serde_json::from_slice::<Value>(body).unwrap_or_default();
+                match id["id"].as_str().and_then(|id| state.tracks.record_of(id)) {
+                    Some(record) => json("200 OK", record),
+                    None => json("404 Not Found", &json!({"problems": ["that track has not been heard"]})),
+                }
+            }
             ("PUT", "/api/settings") => match settings::parse(body) {
                 Ok(settings) => match settings.save(&self.path) {
                     Ok(()) => {
@@ -352,8 +360,10 @@ pub fn is_pipe(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn json(status: &'static str, body: &Value) -> Answer {
-    Answer { status, content_type: "application/json", body: body.to_string().into_bytes() }
+fn json(status: &'static str, body: &impl Serialize) -> Answer {
+    // Everything sent has text for its keys, which is all that can fail.
+    let body = serde_json::to_vec(body).unwrap_or_default();
+    Answer { status, content_type: "application/json", body }
 }
 
 fn refused(problems: Vec<String>) -> Answer {
