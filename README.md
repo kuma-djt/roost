@@ -85,15 +85,20 @@ The choices are kept in one file: [docs/settings.md](docs/settings.md).
 
 ## How fast it is
 
-[ci/speed.py](ci/speed.py) times every step from a feed message reaching Pidgin to it showing on the page, with made-up aircraft and a real Chromium. On a Raspberry Pi with its desktop running, from this folder, with Pidgin's main branch checked out beside it:
+[ci/speed.py](ci/speed.py) times every step from a feed message reaching Pidgin to it showing on the page, then the taps, and going from moment to moment of a recording. It uses made-up aircraft and a real Chromium. On a Raspberry Pi with its desktop running, nothing needs building. With [Roost's download](#try-it) unpacked in your home folder, stop Roost, open a Terminal and paste:
 
 ```sh
-cargo build --release
-(cd ../pidgin/core && cargo build --release)
-python3 ci/speed.py target/release/roost ../pidgin/core/target/release/pidgin-adapt --window
+cd ~
+sudo apt install -y chromium
+curl -L https://github.com/kuma-djt/pidgin/releases/download/v0.3.0/pidgin-0.3.0-linux-arm64.tar.gz | tar -xz
+curl -L https://github.com/kuma-djt/Roost/archive/refs/tags/v0.2.0.tar.gz | tar -xz
+cd Roost-0.2.0
+python3 ci/speed.py ../roost-0.2.0-linux-arm64/roost ../pidgin-0.3.0-linux-arm64/pidgin-adapt --window
 ```
 
-To time it with a street map too, add `--maps <folder> --at <latitude,longitude>` with a place the map covers. It prints one table, beside the targets for a Pi 5 with 100 tracks: a new position on the screen within a quarter of a second, a tap answered within a tenth, and the first view within a second of opening the page. No number has been taken on a Pi yet.
+Browser windows open and close by themselves for a few minutes. Leave the mouse and keyboard alone until it prints its table.
+
+To time it with a street map too, add `--maps <folder> --at <latitude,longitude>` with a place the map covers. The table has the targets for a Pi 5 with 100 tracks beside the times: a new position on the screen within a quarter of a second, a tap answered within a tenth, and the first view within a second of opening the page. No number has been taken on a Pi yet.
 
 ## Working on it
 
