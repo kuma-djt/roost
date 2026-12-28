@@ -44,6 +44,7 @@ struct Fix {
     height: Reading<Height>,
     course_deg: Option<f64>,
     speed_mps: Option<f64>,
+    exact_m: Reading<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -145,6 +146,8 @@ pub struct Shown {
     /// Only a course from true north; the map has no magnetic correction.
     pub course_deg: Option<f64>,
     pub speed_mps: Option<f64>,
+    /// How far from the truth the source says the position may be.
+    pub exact_m: Reading<f64>,
 }
 
 /// A place on the map, from its middle.
@@ -378,6 +381,7 @@ impl Tracks {
                     height: f.height.clone(),
                     course_deg: f.course_deg,
                     speed_mps: f.speed_mps,
+                    exact_m: f.exact_m.clone(),
                 }
             })
             .collect();
@@ -464,7 +468,31 @@ fn fix(at_ms: u64, e: &Envelope) -> Option<Fix> {
         Tri::Present(v) => Some(v),
         Tri::Unknown | Tri::Absent => None,
     };
-    Some(Fix { at_ms, at, height, course_deg, speed_mps })
+    Some(Fix { at_ms, at, height, course_deg, speed_mps, exact_m: exact_m(e) })
+}
+
+/// How exact the source says its position is, from the fields it sent that Pidgin does not map. Pidgin
+/// declares no such distance yet, so this goes by what each public format defines.
+fn exact_m(e: &Envelope) -> Reading<f64> {
+    /// The classes aircraft (NACp, DO-260B) and Remote ID (ASTM F3411) share, from class 1: with 95%
+    /// certainty, nearer than this.
+    const CLASS_M: [f64; 12] = [18520.0, 7408.0, 3704.0, 1852.0, 926.0, 555.6, 185.2, 92.6, 30.0, 10.0, 3.0, 1.0];
+    let sent = |key: &str| e.payload.extensions.iter().find(|(p, _)| p.rsplit('/').next() == Some(key)).map(|(_, v)| v);
+    let known = |m: Option<f64>| m.map_or(Reading::Unknown, Reading::Known);
+    if let Some(class) = sent("nac_p").or_else(|| sent("horizontal_accuracy")) {
+        let class = class.as_u64().and_then(|c| usize::try_from(c).ok()?.checked_sub(1));
+        return known(class.and_then(|c| CLASS_M.get(c)).copied());
+    }
+    // AIS says only "within 10 m" or not, and "not" is also what a radio that does not know sends.
+    if let Some(flag) = sent("accuracy") {
+        return known((flag.as_u64() == Some(1)).then_some(10.0));
+    }
+    // Cursor on Target gives metres as text. 9999999 means not known, and nothing is exact to 0.
+    if let Some(ce) = sent("@ce") {
+        let metres = ce.as_str().and_then(|m| m.parse().ok());
+        return known(metres.filter(|&m: &f64| m > 0.0 && m < 9_999_999.0));
+    }
+    Reading::Absent
 }
 
 fn position(v: &Tri<Position>) -> Option<Point> {

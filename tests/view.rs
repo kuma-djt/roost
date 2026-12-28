@@ -472,3 +472,30 @@ fn a_view_says_how_far_its_detections_go_even_past_its_reach() {
     // The plot is 12.5 nautical miles out.
     assert!((v.sensed_km - 23.15).abs() < 0.25, "{}", v.sensed_km);
 }
+
+/// `line` with one of the fields its source sent changed, or one added.
+fn sent(mut line: Value, pointer: &str, value: Value) -> Value {
+    line["outcomes"][0]["envelope"]["payload"]["extensions"][pointer] = value;
+    line
+}
+
+#[test]
+fn how_exact_a_position_is_comes_only_from_what_its_source_said() {
+    let exact = |line: Value| view(&[line], &around(0.0, 0.0)).tracks[0].exact_m.clone();
+    // Each format's own table, not Roost's: NACp 4 is under one nautical mile, Remote ID 11 under 3 m, and AIS's flag 10 m.
+    let aircraft = pidgin("adsb", "non-icao-hex");
+    let boat = pidgin("ais", "type1-under-way");
+    let tak = pidgin("cot", "track-canonical");
+    assert_eq!(exact(sent(aircraft.clone(), "/aircraft/0/nac_p", json!(4))), Reading::Known(1852.0));
+    assert_eq!(exact(pidgin("remoteid", "serial-in-flight")), Reading::Known(3.0));
+    assert_eq!(exact(boat.clone()), Reading::Known(10.0));
+    assert_eq!(exact(tak.clone()), Reading::Known(9.5));
+    for unknown in [json!(0), json!(13), json!(null)] {
+        assert_eq!(exact(sent(aircraft.clone(), "/aircraft/0/nac_p", unknown)), Reading::Unknown);
+    }
+    // The flag's other value is also its default, so it tells nothing.
+    assert_eq!(exact(sent(boat, "/msg/accuracy", json!(0))), Reading::Unknown);
+    assert_eq!(exact(pidgin("cot", "unknown-hae-ce-le")), Reading::Unknown);
+    assert_eq!(exact(sent(tak, "/event/point/@ce", json!("0.0"))), Reading::Unknown);
+    assert_eq!(exact(pidgin("mavlink", "v2-climbing-north-east")), Reading::Absent);
+}
