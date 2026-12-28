@@ -10,6 +10,7 @@ Second alpha. Not fit for operational use, and not yet run on a physical Raspber
 
 What's new since v0.1.0:
 
+- **Radio and sound sensors are on the map.** KrakenSDR gets a line for the direction it heard. Batear and VolAnti send no direction or distance, so the sensor itself is filled in when it hears something. What was heard is beside it when there is room. Tested on made-up reports, not on the real sensors.
 - **Mouse clicks are no longer lost while a feed is busy.** In v0.1.0, with about 16 updates a second, most clicks on the map, the sentence and the choices did nothing. Touch was not affected.
 - **The question screen fits the Pi's small display (800x480).** Next question sits beside Show my view, and the choices fit without scrolling with the feeds the demo has.
 - **Cancel leaves the questions without changing anything**, once there is a view to go back to.
@@ -20,7 +21,7 @@ What's new since v0.1.0:
 
 Known gaps:
 
-- Pidgin's newest feeds (KrakenSDR, Batear, VolAnti) get a row and a count for each sensor, but nothing on the map yet.
+- A sound sensor needs its place given in Pidgin's context to be on the map, and a KrakenSDR needs its heading to show a direction: [known limits](README.md#known-limits).
 - There are downloads for 64-bit Linux only, on ARM and x86. On a Mac, build from source.
 
 ## v0.1.0
