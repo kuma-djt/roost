@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.2.0
+
+Second alpha. Not fit for operational use, and not yet run on a physical Raspberry Pi: read the [known limits](README.md#known-limits) first.
+
+**To try it on a Raspberry Pi** with a 64-bit OS, download `roost-0.2.0-linux-arm64.tar.gz` below and follow [Try it](README.md#try-it). There is nothing to install or build, and the made-up demo needs no Pidgin.
+
+**Live feeds need Pidgin v0.3.0 or newer**, for `pidgin-adapt --listen`.
+
+What's new since v0.1.0:
+
+- **Mouse clicks are no longer lost while a feed is busy.** In v0.1.0, with about 16 updates a second, most clicks on the map, the sentence and the choices did nothing. Touch was not affected.
+- **The question screen fits the Pi's small display (800x480).** Next question sits beside Show my view, and the choices fit without scrolling with the feeds the demo has.
+- **Cancel leaves the questions without changing anything**, once there is a view to go back to.
+- **Heights show in the list on a small screen**, until range and bearing take their place.
+- **No made-up counts or bearings.** With no middle of the map, how many tracks are within a distance is "not known", not all of them, and the track the map follows has no bearing from itself.
+- **What was rejected opens with its title and Close in view** on a small screen.
+- **The keyboard keeps its place** when the view opens or changes, and a notice is read out once.
+
+Known gaps:
+
+- Pidgin's newest feeds (KrakenSDR, Batear, VolAnti) get a row and a count for each sensor, but nothing on the map yet.
+- There are downloads for 64-bit Linux only, on ARM and x86. On a Mac, build from source.
+
 ## v0.1.0
 
 First alpha. Not fit for operational use, and not yet run on a physical Raspberry Pi: read the [known limits](README.md#known-limits) first.

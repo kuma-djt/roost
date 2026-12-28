@@ -15,9 +15,9 @@ Early, and not fit for operational use. It reads live feeds from Pidgin on the s
 On a Raspberry Pi (3, 4, 5 or Zero 2 W) where `uname -m` says `aarch64`:
 
 ```sh
-curl -LO https://github.com/kuma-djt/Roost/releases/download/v0.1.0/roost-0.1.0-linux-arm64.tar.gz
-tar -xzf roost-0.1.0-linux-arm64.tar.gz
-cd roost-0.1.0-linux-arm64
+curl -LO https://github.com/kuma-djt/Roost/releases/download/v0.2.0/roost-0.2.0-linux-arm64.tar.gz
+tar -xzf roost-0.2.0-linux-arm64.tar.gz
+cd roost-0.2.0-linux-arm64
 ./roost --registry examples/registry.fictional.json examples/demo.jsonl
 ```
 
@@ -31,10 +31,10 @@ To build it instead, on Linux or macOS with a stable [Rust toolchain](https://ru
 
 ## Live feeds
 
-Roost reads what `pidgin-adapt --listen` prints, one `--live` for each feed. That needs a [Pidgin release](https://github.com/kuma-djt/pidgin/releases) newer than v0.2.0, which does not have `--listen`. With Pidgin's folder unpacked beside Roost's, in bash, from Roost's folder, for drones and boats:
+Roost reads what `pidgin-adapt --listen` prints, one `--live` for each feed. That needs [Pidgin v0.3.0](https://github.com/kuma-djt/pidgin/releases/tag/v0.3.0) or newer. With Pidgin's folder unpacked beside Roost's, in bash, from Roost's folder, for drones and boats:
 
 ```sh
-pidgin=../pidgin-<version>-linux-arm64/pidgin-adapt
+pidgin=../pidgin-0.3.0-linux-arm64/pidgin-adapt
 marks="--registry examples/registry.fictional.json"
 ./roost $marks \
   --live <($pidgin --adapter mavlink $marks --context examples/context.fictional.json --listen udp:0.0.0.0:14550) \
