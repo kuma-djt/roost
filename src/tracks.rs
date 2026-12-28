@@ -97,6 +97,8 @@ enum Place {
         from: Point,
         km: f64,
     },
+    /// Only that its sensor, there then, noticed it.
+    Near(Point),
     Nowhere,
 }
 
@@ -168,6 +170,8 @@ pub enum Mark {
         from: Spot,
         km: f64,
     },
+    /// Noticed by the sensor there, and nothing says which way or how far off.
+    Near(Spot),
 }
 
 #[derive(Debug, Serialize)]
@@ -321,7 +325,7 @@ impl Tracks {
                 let detected = detections.iter().filter_map(|d| match d.place {
                     Place::At(at) => Some((at, 0.0)),
                     Place::Away { from, km } => Some((from, km)),
-                    Place::Toward { .. } | Place::Nowhere => None,
+                    Place::Toward { .. } | Place::Near(_) | Place::Nowhere => None,
                 });
                 s.at.map(|at| (at, 0.0)).into_iter().chain(detected)
             })
@@ -493,7 +497,8 @@ fn frequency(hz: f64) -> String {
 }
 
 /// Where the target is, or the best the source said about it. A direction counts only from true
-/// north: the map has no correction for any other. All but a position need the sensor's own, `from`.
+/// north: the map has no correction for any other. All but a position need the sensor's own, `from`,
+/// and that alone still says who noticed it.
 fn place(e: &Envelope, d: &Detection, from: Option<Point>) -> Place {
     let target = match &e.space {
         Tri::Present(space) => position(&space.position),
@@ -516,7 +521,7 @@ fn place(e: &Envelope, d: &Detection, from: Option<Point>) -> Place {
             Place::Toward { from, azimuth_deg, error_deg }
         }
         (_, Tri::Present(r)) => Place::Away { from, km: r.value_m / 1000.0 },
-        _ => Place::Nowhere,
+        _ => Place::Near(from),
     }
 }
 
@@ -544,6 +549,7 @@ fn mark(center: Point, radius_km: f64, d: &Detected) -> Option<Mark> {
             Some(Mark::Between { from: spot(center, from), ends })
         }
         Place::Away { from, km } => Some(Mark::Away { from: spot(center, from), km }),
+        Place::Near(from) => Some(Mark::Near(spot(center, from))),
         Place::Nowhere => None,
     }
 }

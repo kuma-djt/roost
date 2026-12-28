@@ -43,7 +43,7 @@ marks="--registry examples/registry.fictional.json"
 
 The registry and the context are made-up ones; use your own. The context holds the marking Pidgin puts on what it hears.
 
-A radar (`cat048`) never says where it stands. Give its place under `sensor_sites` in the context, as [Pidgin's adapters README](https://github.com/kuma-djt/pidgin/blob/main/adapters/README.md#running-it) shows, or its detections are counted and not drawn.
+A radar (`cat048`) and a sound sensor (`batear`, `volanti`) never say where they stand. Give each one's place under `sensor_sites` in the context, as [Pidgin's adapters README](https://github.com/kuma-djt/pidgin/blob/main/adapters/README.md#running-it) shows, or what it reports is counted and not drawn.
 
 To restart one feed without restarting Roost, use a named pipe: `mkfifo ais.pipe`, give Roost `--live ais.pipe`, and run `pidgin-adapt ... > ais.pipe`. When a `pidgin-adapt` stops, the page says which feed has gone and fades its tracks; when another opens the pipe and sends, they come back.
 
@@ -54,7 +54,7 @@ To restart one feed without restarting Roost, use a named pipe: `mkfifo ais.pipe
 - **A stopped Roost looks stopped.** If Roost doesn't answer the page for about four seconds, the page says so, every track fades and the ages keep counting.
 - **An hour of silence takes a track off.** It leaves the map and the list, is counted under the list, and comes back when it is heard again. The track the map follows stays.
 - **Missing is said, never guessed.** A height is a number with its reference, or "not sent", "not known" or "held back". A track with no position is counted under the list, not drawn.
-- **A detection is not a track.** What a radar or a SAPIENT sensor reports is drawn by what the report knows: a cross where something is, a wedge when only its direction is known (running off the map, because the distance is not known), a dashed circle when only its distance is. Each sensor has one row under the tracks with how many it has reported lately; tap it to see which are its own. The words beside a cross are the source's.
+- **A detection is not a track.** What a radar or a SAPIENT sensor reports is drawn by what the report knows: a cross where something is, a wedge when only its direction is known (running off the map, because the distance is not known), a dashed circle when only its distance is, and the sensor itself filled in when it only noticed something. A signal nobody classed goes by its frequency. Each sensor has one row under the tracks with how many it has reported lately; tap it to see which are its own. The words beside a cross are the source's.
 - **Nothing is dropped quietly.** What Pidgin rejected, and any record Pidgin's checks refuse here, is counted with its reason under "See why".
 - **Colour never says friend or foe.** Kinds differ by shape.
 - **The map comes from this node.** A world outline is built in, and a street map file for your area goes over it once you copy one on: [docs/maps.md](docs/maps.md).
@@ -69,8 +69,9 @@ The choices are kept in one file: [docs/settings.md](docs/settings.md).
 - **Names are found by guessing which field holds one** (`shipname`, `name`, `flight`, `callsign`), because Pidgin does not declare a name.
 - **Ages trust the clock.** "Last heard" compares the arrival time Pidgin wrote with the clock now. A Pi with no clock battery shows everything as old, or leaves it off, when its clock is first set, until each track is heard again. If the clock is set back, a silent track looks fresh for as long as the step.
 - **Detections are counted by report.** A radar that gives every report a new ID counts one thing again on every sweep, and leaves a trail of crosses behind it if it moves. They go once they are older than the fading time. Roost keeps the newest 500 from each sensor, and shows a full count as `500+`.
-- **Pidgin's newest feeds are counted, not drawn.** KrakenSDR, Batear and VolAnti sensors get a row and a count, and nothing on the map.
-- **On a small screen names can cover crosses.** Tracks' and sensors' names come first when there is no clear room.
+- **Sound sensors say only that they heard something.** Batear and VolAnti send no direction or distance, so Roost marks the sensor and draws no area around it. Give each one's place under `sensor_sites`, or it is counted and not drawn.
+- **A KrakenSDR's direction needs its heading.** The line is as true as the heading the station was given. With no heading, or an array that is not circular, only the station is marked. KrakenSDR gives no error for a direction, so the line looks surer than it is.
+- **On a small screen names can cover crosses.** Tracks' and sensors' names come first when there is no clear room. What a sensor heard is left off the map when there is no room for the words; the sensor is still filled in.
 - **Ordinary drone traffic counts as rejected.** Pidgin reads only a drone's position messages; the rest are in the count under the list.
 - **Two receivers on one feed count as one.** The page says a feed has stopped only when both have.
 - **Only this machine can open the page.** It listens on 127.0.0.1.

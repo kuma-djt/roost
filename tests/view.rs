@@ -349,6 +349,25 @@ fn a_radio_direction_is_turned_by_the_way_its_sensor_faces() {
 }
 
 #[test]
+fn a_sensor_that_only_noticed_something_is_where_it_is_drawn() {
+    for (feed, fixture, says) in [
+        ("krakensdr", "stationary-no-heading", "MHz"),
+        ("krakensdr", "linear-array", "MHz"),
+        ("batear", "det-03-alarm.json", "drone_detected"),
+        ("volanti", "alert-t4", "T4"),
+    ] {
+        let v = view(&[pidgin(feed, fixture)], &Settings::default());
+        let s = &v.sensors[0];
+        let Mark::Near(at) = s.drawn[0].mark else { panic!("{fixture}: {s:?}") };
+        assert_eq!((Some(at), s.no_place), (s.at, 0), "{fixture}");
+        assert!(s.drawn[0].label.as_ref().unwrap().text.ends_with(says), "{fixture}: {s:?}");
+    }
+    // KrakenSDR's zeros for no GPS fix are no place at all.
+    let lost = view(&[pidgin("krakensdr", "no-gps-fix")], &Settings::default());
+    assert_eq!((lost.sensors[0].no_place, lost.sensors[0].drawn.len()), (1, 0));
+}
+
+#[test]
 fn a_signal_nobody_classed_goes_by_its_frequency() {
     let label = |hz: f64| {
         let mut line = pidgin("krakensdr", "uca-moving");
@@ -381,7 +400,7 @@ fn a_detection_stays_where_its_sensor_was_when_the_sensor_moves() {
         .iter()
         .map(|d| match d.mark {
             Mark::Between { from, .. } | Mark::Away { from, .. } => from.range_km.round(),
-            Mark::At(_) => panic!("no position was sent"),
+            Mark::At(_) | Mark::Near(_) => panic!("a direction or a distance was sent"),
         })
         .collect();
     // One degree of latitude is 111 km.

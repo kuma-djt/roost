@@ -1,6 +1,6 @@
 """Looks at Roost's page in a real Chromium the size of the Raspberry Pi's touch screen, and checks
 that it never shows old data as live (when Roost freezes, when a track fades, when there is no street
-map), that a press lands while a feed is busy, and that nothing a person needs is cut off or guessed.
+map), that a press lands while a feed is busy, that a sensor which has just heard something stands out, and that nothing a person needs is cut off or guessed.
 Run from the repo root:
 
   python3 ci/page_check.py path/to/roost [path/to/chromium]
@@ -57,6 +57,15 @@ def feed():
     for outcome, at in [*((o, now) for o in report["outcomes"]), (old, now - 600)]:
         outcome["envelope"]["time"] = {k: {"s": at, "ns": 0} for k in ("observed_at", "received_at")}
     report["outcomes"].insert(0, old)  # heard first, as it would be
+    return json.dumps(report).encode() + b"\n"
+
+
+def alarm():
+    """A Batear sound sensor south-west of the demo's aircraft, hearing a drone now."""
+    report = json.loads(next(l for l in open("tests/pidgin/pidgin-adapt-batear.jsonl") if "det-03-alarm.json" in l))
+    envelope = report["outcomes"][0]["envelope"]
+    envelope["detection"]["sensor"]["position"] = {"lat_deg": demo.NODE[0] - 0.05, "lon_deg": demo.NODE[1] - 0.25}
+    envelope["time"]["received_at"] = {"s": int(time.time()), "ns": 0}
     return json.dumps(report).encode() + b"\n"
 
 
@@ -155,6 +164,15 @@ def main():
                   "return [cells[0], cells.slice(1).every((c) => c.endsWith('°'))]", ["–", True])
             check("range and bearing take the height's place",
                   "return [whole('#rows td.from-here'), getComputedStyle(document.querySelector('#rows .height')).display]", [True, "none"])
+            pipe.write(alarm())
+            check("a sensor that hears something it cannot place is filled in, and says what",
+                  "await until(() => document.querySelector('.mast.noticing')); const map = text('map');"
+                  "const name = document.querySelector('#sensors .row-button span');"
+                  "return [map.includes('Sound sensor 3'), map.includes('drone detected'), name.scrollWidth <= name.clientWidth]", [True, True, True])
+            roost.send_signal(signal.SIGSTOP)
+            check("it is not filled in once Roost freezes",
+                  "await until(() => shown('trouble')); return document.querySelectorAll('.mast.noticing').length", 0)
+            roost.send_signal(signal.SIGCONT)
         end(roost)
 
         step("following a track that is not heard")

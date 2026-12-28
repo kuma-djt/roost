@@ -350,15 +350,20 @@ const sensorSymbol = () => [
 ];
 
 /** Draw a sensor and what it sensed: a cross where something is, a wedge the way it is, a circle as far
-    as it is. Returns where the crosses are, and the names to write with where each belongs. */
+    as it is, and the sensor itself filled in when it only noticed something. Returns
+    where the crosses are, and the names to write with where each belongs. */
 function drawSensor(picture, s, spot, scale, labels) {
   const at = s.at && spot(s.at);
   const [crosses, names] = [[], []];
   const group = svg("g", { class: `sensor${s.quiet ? " quiet" : ""}` });
+  let near = false;
   for (const { label, mark } of s.drawn) {
     let by;
     if (mark.at) crosses.push((by = spot(mark.at)));
-    else if (mark.between) {
+    else if (mark.near) {
+      near = true;
+      by = spot(mark.near);
+    } else if (mark.between) {
       const [from, a, b] = [mark.between.from, ...mark.between.ends].map(spot);
       group.append(svg("path", { class: "wedge", d: `M${a.x} ${a.y} L${from.x} ${from.y} L${b.x} ${b.y}` }));
       const [x, y] = [(a.x + b.x) / 2 - from.x, (a.y + b.y) / 2 - from.y];
@@ -370,7 +375,7 @@ function drawSensor(picture, s, spot, scale, labels) {
       group.append(svg("circle", { class: "away", cx: from.x, cy: from.y, r }));
       by = { x: from.x, y: from.y + r };
     }
-    if (label) names.push({ name: labelOf(label), at: by });
+    if (label) names.push({ name: labelOf(label), at: by, below: Boolean(mark.near) });
   }
   if (labels && at && s.id === picked) {
     group.append(svg("path", { class: "tie", d: crosses.map(({ x, y }) => `M${at.x} ${at.y} L${x} ${y}`).join("") }));
@@ -379,6 +384,10 @@ function drawSensor(picture, s, spot, scale, labels) {
   group.append(svg("path", { class: "cross under", d }), svg("path", { class: "cross", d }));
   if (at) {
     const mast = svg("g", { class: "mast", transform: `translate(${at.x} ${at.y})` }, ...sensorSymbol());
+    if (near && !s.quiet) {
+      mast.prepend(svg("circle", { class: "noticed", r: 15 }));
+      mast.classList.add("noticing");
+    }
     if (labels && s.id === picked) mast.append(svg("circle", { class: "picked-ring", r: 21 }));
     mast.append(svg("circle", { r: 22, fill: "transparent" }));
     mast.addEventListener("click", () => pick(s.id));
@@ -468,10 +477,10 @@ function drawMap(box, labels) {
     ];
     for (const n of names.sort((a, b) => (b.id === picked) - (a.id === picked))) label(n.name, n.at, n.id === picked ? 26 : 16, n.east);
     const said = []; // a thing reported again and again in one place is named once
-    for (const { name, at } of sensed.flatMap((s) => s.names)) {
+    for (const { name, at, below } of sensed.flatMap((s) => s.names)) {
       if (said.some((o) => o.name === name && Math.hypot(o.at.x - at.x, o.at.y - at.y) < 60)) continue;
       said.push({ name, at });
-      label(name, at, 11, false, "sensed-name");
+      label(name, at, below ? 18 : 11, below, "sensed-name");
     }
     taken.push(...crosses);
   }
