@@ -42,9 +42,9 @@ It must say `aarch64`. If it says anything else, go back to step 1 and write the
 Then paste these three lines (Ctrl+Shift+V in the Terminal):
 
 ```sh
-curl -LO https://github.com/kuma-djt/Roost/releases/download/v0.1.0/roost-0.1.0-linux-arm64.tar.gz
-tar -xzf roost-0.1.0-linux-arm64.tar.gz
-cd roost-0.1.0-linux-arm64
+curl -LO https://github.com/kuma-djt/Roost/releases/download/v0.2.0/roost-0.2.0-linux-arm64.tar.gz
+tar -xzf roost-0.2.0-linux-arm64.tar.gz
+cd roost-0.2.0-linux-arm64
 ```
 
 There is nothing to install. If the Pi has no internet, download that file on another computer, carry it over on a USB stick, and start at the `tar` line in the folder you copied it to.
@@ -63,7 +63,7 @@ Press **Show my view**.
 
 ![The map and the list, side by side](look/start-view.png)
 
-These are made-up aircraft, boats and drones in the middle of the Atlantic, so there is only sea, and the page says "No detailed map here".
+These are made-up aircraft, boats and drones in the middle of the Atlantic, so there is only sea, and the page says "No detailed map here". It also says the recording is not live. A circle around an aircraft shows how exact its position is.
 
 ## 4. Make it yours
 
@@ -71,7 +71,11 @@ Press **Change this view**. Each coloured word in the sentence is a choice: tap 
 
 Try it: tap **everything**, pick **Boats**, and press **Show my view**. Only the four boats are left.
 
-Tap a row in the list to find it on the map. **Night** makes the screen dark.
+Changed your mind? **Cancel** goes back with nothing changed.
+
+Tap a row in the list to ring it on the map. The row opens to say how exact its position is, and **See the record** shows what its source sent. **Night** makes the screen dark.
+
+The bar along the bottom is for recordings like this one: pause it, speed it up, or drag to any moment. The demo lasts three minutes, then the button says **Play again**.
 
 Roost remembers your choices in a file called `roost.json`, in its own folder. Copy that file into Roost's folder on another Pi and it opens with the same view.
 
@@ -80,11 +84,9 @@ Roost remembers your choices in a file called `roost.json`, in its own folder. C
 To stop, press Ctrl+C in the Terminal. To start again, open a Terminal and type:
 
 ```sh
-cd ~/roost-0.1.0-linux-arm64
+cd ~/roost-0.2.0-linux-arm64
 ./roost --registry examples/registry.fictional.json examples/demo.jsonl
 ```
-
-The demo lasts three minutes. After that the tracks grow old and fade, as real ones do when nothing more is heard. Start it again to replay it.
 
 ## What next
 
@@ -96,11 +98,12 @@ The demo lasts three minutes. After that the tracks grow old and fade, as real o
 | What you see | What to do |
 |---|---|
 | `cannot execute binary file` | The file is for another kind of computer. Download the one ending in `linux-arm64`. |
-| `No such file or directory` | You are not in Roost's folder. Type `cd ~/roost-0.1.0-linux-arm64`, or the place you unpacked it. |
+| `No such file or directory` | You are not in Roost's folder. Type `cd ~/roost-0.2.0-linux-arm64`, or the place you unpacked it. |
 | `cannot use port 7878` | Roost is already running in another Terminal. Use that one, or stop it with Ctrl+C. |
 | The browser cannot connect | Roost is not running. Look at its Terminal, and start it again. |
 | "Roost has stopped answering" | The same: start it again. The page comes back by itself. |
-| The shapes have gone hollow | Nothing more is being heard, because the demo has ended. Start it again. |
+| A track has gone hollow | Nothing is wrong. It has not been heard for two minutes, or the time you chose. The boat LADY ANNE does this near the end of the demo. |
+| Nothing moves | The demo is paused or has ended. Press **Play** or **Play again**. |
 | The map or list is empty | Your choices leave everything out. Press **Change this view** and pick **Everything**, **Any distance** and **The middle of the tracks**. |
 
 ## Use another computer's screen
