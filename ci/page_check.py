@@ -1,6 +1,8 @@
 """Looks at Roost's page in a real Chromium the size of the Raspberry Pi's touch screen, and checks
 that it never shows old data as live (when Roost freezes, when a track fades, when there is no street
-map), that a press lands while a feed is busy, that a sensor which has just heard something stands out, and that nothing a person needs is cut off or guessed.
+map), that a recording is never taken for live and can be paused and moved, that a press lands while a
+feed is busy, that a sensor which has just heard something stands out, and that nothing a person needs
+is cut off or guessed.
 Run from the repo root:
 
   python3 ci/page_check.py path/to/roost [path/to/chromium]
@@ -160,7 +162,7 @@ def main():
             press("[data-key=follow]", pipe)
             press("#show-view", pipe)
             check("the track in the middle of the map has no bearing from itself",
-                  "await until(() => shown('look')); const cells = [...document.querySelectorAll('#rows tr')].map((r) => r.children[2].textContent);"
+                  "await until(() => shown('look')); const cells = [...document.querySelectorAll('#rows tr:not(.opened)')].map((r) => r.children[2].textContent);"
                   "return [cells[0], cells.slice(1).every((c) => c.endsWith('°'))]", ["–", True])
             check("range and bearing take the height's place",
                   "return [whole('#rows td.from-here'), getComputedStyle(document.querySelector('#rows .height')).display]", [True, "none"])
@@ -186,6 +188,55 @@ def main():
                   "await until(() => !shown('trouble') && text('map').includes('has no middle'));"
                   "document.getElementById('change').click(); document.querySelector('.blank[data-key=range]').click();"
                   "return [...document.querySelectorAll('[data-key^=km] span')].map((s) => s.textContent)", ["not known"] * 3)
+            check("a live feed has nothing to pause", "return shown('player')", False)
+        end(roost)
+
+        step("playing the demo")
+        (folder / "roost.json").write_text(json.dumps(
+            {"roost": 1, "show": "all", "center": {"lat_deg": 10, "lon_deg": -30}, "range_km": 15, "fade_after_s": 120}))
+        roost = start([*program_and_feed[:-2], "examples/demo.jsonl"], stdout=subprocess.PIPE)
+        roost.stdout.readline()
+        browser.call("Page.reload")
+        browser.run("new Promise((done) => setTimeout(done, 1000))")
+        browser.run(PAGE + """
+            const row = (name) => [...document.querySelectorAll('#rows .row-button')].find((b) => b.textContent === name);
+            const seconds = () => { const [h, m, s] = document.querySelector('#clock strong').textContent.split(':'); return 60 * m + Number(s); };
+            const slide = (part) => {
+              const slider = document.getElementById('moment');
+              slider.value = Number(slider.min) + part * (slider.max - slider.min);
+              slider.dispatchEvent(new Event('input'));
+              slider.dispatchEvent(new Event('change'));
+            };
+        """)
+        check("a recording says when it is from and that it is not live, with its controls in view",
+              "await until(() => tracks().length); return [text('hearing'), ...['#play', '#speeds', '#moment', '#clock'].map(whole)]",
+              ["Recording from 16 Dec 2026, not live", True, True, True, True])
+        check("a paused recording holds still",
+              "document.getElementById('play').click(); await until(() => text('play') === 'Play'); const before = seconds();"
+              "await new Promise((done) => setTimeout(done, 1500)); return seconds() - before", 0)
+        check("sliding goes to that moment, forward and back, and the tracks with it",
+              "slide(1); await until(() => text('play') === 'Play again' && tracks().length - live() === 1); slide(0.5);"
+              "await until(() => live() === 10); return [seconds(), text('play')]", [90, "Play"])
+        check("one line says what is moving", "return text('moving')", "4 aircraft, 4 boats and 2 drones are moving in this view.")
+        check("only tracks whose source says they are inexact get a circle bigger than their mark",
+              "return document.querySelectorAll('#map .exact').length", 1)
+        check("a press inside such a circle reaches what is under it",
+              "const at = document.querySelector('#map .exact').getBoundingClientRect();"
+              "return document.elementsFromPoint(at.x + at.width / 2, at.y + at.height * 0.95).some((e) => e.matches('.exact'))", False)
+        check("a tapped track opens in view and says how exact it is",
+              "tracks()[0].dispatchEvent(new MouseEvent('click', { bubbles: true })); await pause(); row('SYL44').click(); await pause();"
+              "return [text('rows').includes('Exact to about 1.9 km'), document.querySelectorAll('.opened').length, whole('.opened button')]", [True, 1, True])
+        check("one that did not say how exact it is gets no number",
+              "row('Drone 1').click(); await pause(); return document.querySelector('.opened span').textContent", "How exact: not sent")
+        check("its record shows the very bytes its source sent",
+              "document.querySelector('.opened button').click(); await until(() => document.getElementById('record').open);"
+              "const words = [...document.querySelectorAll('#record h3')].map((h) => h.textContent);"
+              "const seen = [words[0], document.querySelector('#record pre').textContent.startsWith('fd '), whole('#record form button')];"
+              "document.querySelector('#record form button').click(); return seen", ["What the drone feed sent, as hex bytes", True, True])
+        check("at 60 times the speed it reaches its end in seconds, and Play again starts it over",
+              "document.querySelector('[data-speed=\"60\"]').click(); document.getElementById('play').click();"
+              "await until(() => text('play') === 'Play again'); document.querySelector('[data-speed=\"1\"]').click(); await pause();"
+              "document.getElementById('play').click(); await until(() => text('play') === 'Pause'); return seconds() < 5", True)
         end(browser.process)
         end(roost)
 

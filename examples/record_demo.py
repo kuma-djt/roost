@@ -16,10 +16,13 @@ import subprocess
 import sys
 import tempfile
 
-START = 1797379200  # 2026-12-15T16:00:00Z
+START = 1797379200  # 2026-12-16T00:00:00Z
 NODE = (10.0, -30.0)
 REGISTRY = pathlib.Path("examples/registry.fictional.json").resolve()
 OUT = pathlib.Path("examples/demo.jsonl")
+
+# How exact each aircraft says it is (NACp): under 926, 926, 93 and 1,852 metres.
+NAC_P = {"~000001": 5, "~000002": 5, "~000003": 8, "~000004": 4}
 
 # id, name, km east, km north, course, km/h, height m, seconds between reports, last report
 AIRCRAFT = [
@@ -56,6 +59,7 @@ def adsb(t):
         lat, lon = at(r, t)
         a = {"hex": r[0], "flight": f"{r[1]:<8}", "gs": round(r[5] / 1.852, 1), "track": r[4]}
         a |= {"lat": round(lat, 6), "lon": round(lon, 6), "seen_pos": 0.4, "seen": 0.2}
+        a["nac_p"] = NAC_P[r[0]]
         if r[6] is not None:
             a["alt_geom"] = round(r[6] / 0.3048 / 25) * 25
         aircraft.append(a)

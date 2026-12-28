@@ -93,6 +93,21 @@ async function ask(method, path, settings) {
   return true;
 }
 
+/** One track's record as Pidgin gave it, or null when Roost does not have it or does not answer. */
+async function askRecord(id) {
+  try {
+    const reply = await fetch("/api/record", {
+      method: "POST",
+      signal: AbortSignal.timeout(PATIENCE),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    return reply.ok ? await reply.json() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The last answer once Roost has gone quiet: everything in it is as old as it is now, and none of it is live. */
 function outdated() {
   const more = Math.round((performance.now() - answeredAt) / 1000);
@@ -158,9 +173,18 @@ const sensorName = (s) => {
   const id = s.id.replace(`${s.feed}:`, "");
   return `${SENSORS[s.modality] ?? "Sensor"} ${/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id) ? id.slice(0, 8) : id}`;
 };
+/** What to call one of a feed inside a sentence. A name that starts with an abbreviation keeps its capitals. */
+const oneOf = (feed) => {
+  const { one, many } = kind(feed);
+  return many[0] === many[0].toLowerCase() ? one[0].toLowerCase() + one.slice(1) : one;
+};
 const labelOf = ({ text, confidence }) => text.replaceAll("_", " ") + (confidence === null ? "" : `, ${Math.round(confidence * 100)}%`);
 const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const km = (n) => (n < 100 ? n.toFixed(1) : n.toFixed(0)) + " km";
+const about = (m) => (m < 1000 ? `${Math.max(1, Math.round(m))} m` : `${(m / 1000).toFixed(1)} km`);
+const utc = (ms, look) => new Date(ms).toLocaleString("en-GB", { timeZone: "UTC", ...look });
+const day = (ms) => utc(ms, { day: "numeric", month: "short", year: "numeric" });
+const time = (ms) => utc(ms, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const degrees = (n) => `${String(Math.round(n) % 360).padStart(3, "0")}°`;
 const age = (s) => (s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` : `${Math.floor(s / 3600)} h`);
 /** Whether range and bearing are from somewhere a person chose, not from the middle of whatever is heard. */
@@ -440,6 +464,11 @@ function drawMap(box, labels) {
   const placed = tracks.filter((t) => t.inside).map((t) => ({ t, ...spot(t) }));
   for (const { x, y } of placed) taken.push({ x: x - 9, y: y - 9, w: 18, h: 18 });
   for (const { t, x, y } of placed) {
+    // Where the source says it may be. One no bigger than the track's own mark would only blur it.
+    const r = (t.exact_m.known / 1000) * scale;
+    if (r > 13) picture.append(svg("circle", { class: `exact${t.quiet ? " quiet" : ""}`, cx: x, cy: y, r }));
+  }
+  for (const { t, x, y } of placed) {
     const group = svg("g", { class: `track${t.quiet ? " quiet" : ""}`, transform: `translate(${x} ${y})` });
     if (t.course_deg !== null && t.speed_mps !== null) {
       const a = (t.course_deg * Math.PI) / 180;
@@ -514,11 +543,19 @@ const redraw = () => answer && draw();
 function pick(id) {
   picked = picked === id ? null : id;
   draw();
+  if (opened.line.isConnected) for (const line of [opened.line, rows.get(picked).line]) line.scrollIntoView({ block: "nearest" });
 }
 
 const STATES = { unknown: "not known", absent: "not sent", withheld: "held back" };
 
 const rows = new Map(); // each track's row, kept so that only what differs is changed
+
+// What opens under the row of the picked track. There is one, moved to whichever that is.
+const opened = (() => {
+  const exact = el("span");
+  const more = el("button", { class: "quiet-button", onclick: () => showRecord(picked) }, "See the record");
+  return { exact, line: el("tr", { class: "picked opened" }, el("td", { colspan: 5 }, exact, more)) };
+})();
 
 function put(node, words, look) {
   if (node.textContent !== words) node.textContent = words;
@@ -550,7 +587,20 @@ function drawRows(tracks) {
   const body = $("rows");
   const focused = body.contains(document.activeElement) && document.activeElement;
   const gone = new Set(rows.keys());
-  let next = body.firstChild; // the row that is where the next track's row belongs
+  let next = body.firstChild; // the line that is where the next one belongs
+  const place = (line) => {
+    if (next && next !== line && next.nextSibling === line) {
+      // The one in the way moved down the list. Taking it out saves moving everyone it passed.
+      next.remove();
+      next = line;
+    }
+    if (next === line) next = next.nextSibling;
+    else body.insertBefore(line, next);
+  };
+  if (!tracks.some((t) => t.id === picked)) {
+    if (next === opened.line) next = next.nextSibling;
+    opened.line.remove();
+  }
   for (const t of tracks) {
     gone.delete(t.id);
     let row = rows.get(t.id);
@@ -560,13 +610,11 @@ function drawRows(tracks) {
       rows.set(t.id, (row = makeRow(t)));
     }
     fillRow(row, t);
-    if (next && next !== row.line && next.nextSibling === row.line) {
-      // The one in the way moved down the list. Taking it out saves moving everyone it passed.
-      next.remove();
-      next = row.line;
-    }
-    if (next === row.line) next = next.nextSibling;
-    else body.insertBefore(row.line, next);
+    place(row.line);
+    if (t.id !== picked) continue;
+    const exact = t.exact_m.known;
+    put(opened.exact, exact ? `Exact to about ${about(exact)}` : `How exact: ${STATES[t.exact_m]}`, "");
+    place(opened.line);
   }
   for (const id of gone) {
     rows.get(id).line.remove();
@@ -594,12 +642,14 @@ function drawLook() {
   const missing = feeds.filter((f) => !f.hearing && show !== "all" && show.includes(f.feed)).map((f) => kind(f.feed).many);
   const { recording } = answer.source;
   $("hearing").textContent = [
-    ...(recording ? [recording.ended ? "Recording ended" : "Playing a recording"] : []),
-    `${recording ? "hearing" : "Hearing"} ${count(feeds.filter((f) => f.hearing).length, "feed")}`,
+    recording ? `Recording from ${day(recording.at_ms)}, not live` : `Hearing ${count(feeds.filter((f) => f.hearing).length, "feed")}`,
     ...(missing.length ? [`not hearing ${and(missing)}`] : []),
   ].join(", ");
+  $("player").hidden = !recording; // first, because it takes room from the map
   const off = drawMap($("map"), true);
   $("look").classList.toggle("unmeasured", !measured());
+  drawPlayer(recording);
+  drawMoving(tracks.filter((t) => t.inside && !t.quiet));
   drawRows(tracks.filter((t) => t.inside));
   drawSensors(sensors);
   const outside = tracks.filter((t) => !t.inside).length;
@@ -615,6 +665,100 @@ function drawLook() {
     refused && `${count(refused, "message")} rejected.`,
   ].filter(Boolean);
   replace($("note"), notes.join(" ") + " ", ...(refused ? [el("button", { class: "quiet-button", "data-key": "why", onclick: showWhy }, "See why")] : []));
+}
+
+/** Say in a line what is moving, of the tracks still heard in this view. One that sent no speed is not guessed at. */
+function drawMoving(tracks) {
+  const kinds = Map.groupBy(tracks.filter((t) => t.speed_mps > MOVING), (t) => kind(t.feed).many);
+  const moving = [...kinds].sort(([a], [b]) => a.localeCompare(b));
+  const silent = tracks.filter((t) => t.speed_mps === null).length;
+  const said = [];
+  if (moving.length) {
+    const alone = moving.length === 1 && moving[0][1].length === 1;
+    said.push(`${and(moving.map(([many, all]) => count(all.length, oneOf(all[0].feed), many)))} ${alone ? "is" : "are"} moving in this view.`);
+  } else if (tracks.length > silent) said.push("Nothing is seen moving in this view.");
+  if (silent) said.push(`${count(silent, "track")} sent no speed.`);
+  const words = said.join(" ");
+  if ($("moving").textContent !== words) $("moving").textContent = words;
+}
+const MOVING = 0.5; // metres a second, about a knot; slower is what a still thing's position jitters by
+
+// ---- The recording
+
+const SPEEDS = [1, 10, 60];
+let sliding = false; // while a person holds the slider, it is theirs
+let wanted = null; // the moment they have slid to and Roost has not been asked for yet
+
+let playing = Promise.resolve(); // the last change asked for; the next waits for it, or a newer request would cut it off
+const play = (change) => (playing = playing.then(async () => (await ask("PUT", "/api/playback", change())) && draw()));
+
+function drawPlayer(recording) {
+  if (!recording) return;
+  const { first_ms, at_ms, last_ms, speed, paused, ended } = recording;
+  const words = ended ? "Play again" : paused ? "Play" : "Pause";
+  if ($("play").textContent !== words) $("play").textContent = words;
+  for (const button of $("speeds").children) button.ariaPressed = Number(button.dataset.speed) === speed;
+  if (sliding) return;
+  Object.assign($("moment"), { min: first_ms, max: last_ms, value: at_ms });
+  drawClock(at_ms, recording);
+}
+
+function drawClock(at_ms, { first_ms, last_ms }) {
+  const words = day(first_ms) === day(last_ms) ? [time(at_ms), ` of ${time(last_ms)} UTC`] : [`${utc(at_ms, { day: "numeric", month: "short" })} ${time(at_ms)}`, " UTC"];
+  $("clock").replaceChildren(el("strong", {}, words[0]), words[1]);
+  $("moment").ariaValueText = words[0];
+}
+
+$("speeds").append(...SPEEDS.map((n) => el("button", { "data-speed": n, onclick: () => play(() => ({ speed: n })) }, `${n}x`)));
+$("play").addEventListener("click", () =>
+  play(() => {
+    const { paused, ended } = answer.source.recording;
+    return { paused: !paused && !ended };
+  }),
+);
+$("moment").addEventListener("input", async () => {
+  pressed = 0; // drawing does not touch the slider, so the map can follow it
+  sliding = true;
+  const idle = wanted === null;
+  wanted = Number($("moment").value);
+  drawClock(wanted, answer.source.recording);
+  // One moment is asked for at a time, and the newest next.
+  for (let to = null; idle && to !== wanted; ) await play(() => ({ at_ms: (to = wanted) }));
+  if (idle) wanted = null;
+});
+$("moment").addEventListener("change", () => (sliding = false));
+
+// ---- A track's record
+
+async function showRecord(id) {
+  const name = nameOf(answer.view.tracks.find((t) => t.id === id));
+  const record = await askRecord(id);
+  const part = (title, words) => [el("h3", {}, title), el("pre", {}, words)];
+  $("record-title").textContent = `${name}, the record as received`;
+  if (record) {
+    const { raw_b64: raw, ...payload } = record.payload;
+    const { text, hex } = sentAs(raw, record.payload.content_type);
+    const at = record.time.received_at?.s;
+    $("record-parts").replaceChildren(
+      ...(at ? [el("p", {}, `Received ${day(at * 1000)}, ${time(at * 1000)} UTC.`)] : []),
+      ...part(`What the ${oneOf(record.source.system)} feed sent${hex ? ", as hex bytes" : ""}`, text ?? hex),
+      ...part("What Pidgin made of it", JSON.stringify({ ...record, payload }, null, 2)),
+    );
+  } else $("record-parts").replaceChildren(el("p", {}, "Roost could not give this record. Close this and try again."));
+  $("record").showModal();
+  $("record-parts").scrollTop = 0;
+}
+
+/** A source's own bytes: as text when they are text, with JSON broken into lines at its commas, and in hex when not. */
+function sentAs(raw, type) {
+  const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    if (/[^\P{Cc}\t\r\n]/u.test(text)) throw new Error("not text");
+    return { text: type.includes("json") ? text.replace(/"(?:\\.|[^"\\])*"|,\s*/g, (m) => (m[0] === "," ? ",\n" : m)) : text };
+  } catch {
+    return { hex: Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(" ") };
+  }
 }
 
 function showWhy() {
