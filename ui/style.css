@@ -5,11 +5,13 @@
 @font-face { font-family: Atkinson; font-weight: 800; src: url(atkinson-800.woff2); }
 
 :root {
+  color-scheme: light;
   --paper: #e4ebe6; --panel: #f7f9f7; --ink: #12201a; --muted: #4a5951; --line: #b4c1b9;
   --mark: #a0125a; --on-mark: #ffffff; --tint: #f6e3ec;
   --water: #cdd8d2; --land: #eff3ef; --built: #e4e9e4; --green: #dde6dc; --road: #a9b6ae; --coast: #8fa097;
 }
 :root.night {
+  color-scheme: dark;
   --paper: #16221d; --panel: #1d2b25; --ink: #dde7e0; --muted: #a0b2a8; --line: #3d4f46;
   --mark: #f294c0; --on-mark: #2a0a1a; --tint: #3a2430;
   --water: #0d1512; --land: #1f2d27; --built: #26352e; --green: #1a2822; --road: #4a5e54; --coast: #5a6f64;
@@ -29,6 +31,7 @@ h1, h2 { margin: 0; }
 .wordmark { font-size: 24px; font-weight: 800; }
 .main-button, .outline-button {
   min-height: 48px; padding: 0 22px; border: 2px solid var(--mark); border-radius: 6px; font-size: 18px; font-weight: 700;
+  white-space: nowrap;
 }
 .main-button { background: var(--mark); color: var(--on-mark); }
 .outline-button { background: transparent; color: var(--mark); }
@@ -87,13 +90,24 @@ header {
 #map-notes { padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 15px; }
 #map-notes p { margin: 0; }
 .unmeasured .from-here { display: none; }
-.list { padding: 8px 16px; border-left: 1px solid var(--line); overflow-y: auto; }
+.list { padding: 8px 16px; border-left: 1px solid var(--line); overflow-y: auto; scroll-padding-top: 44px; }
+#player {
+  padding: 8px 24px; display: flex; align-items: center; gap: 16px; border-top: 1px solid var(--line); background: var(--tint);
+}
+#play { min-width: 132px; padding: 0 10px; } /* its widest words, so nothing beside it moves */
+#speeds { display: flex; }
+#speeds button { min-width: 52px; min-height: 48px; padding: 0 6px; border: 1px solid var(--line); background: var(--panel); font-weight: 700; }
+#speeds button + button { border-left: 0; }
+#speeds [aria-pressed="true"] { border-color: var(--mark); background: var(--mark); color: var(--on-mark); }
+#moment { flex: 1; min-width: 0; height: 48px; margin: 0; accent-color: var(--mark); }
+#clock { white-space: nowrap; }
 
 table { width: 100%; border-collapse: separate; border-spacing: 0; }
 th, td { height: 43px; padding: 0 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); font-weight: 400; }
 thead th { position: sticky; top: -8px; font-size: 15px; font-weight: 700; color: var(--muted); background: var(--panel); border-bottom: 2px solid var(--ink); }
 th:first-child { text-align: left; }
-tbody th { padding: 0; width: 34%; max-width: 0; }
+/* The name gets all the room the numbers leave. */
+tbody th { padding: 0; width: 100%; max-width: 0; }
 .row-button {
   width: 100%; min-height: 43px; padding: 0 8px; border: 0; background: transparent; font-weight: 700;
   display: flex; align-items: center; gap: 8px; text-align: left;
@@ -102,6 +116,11 @@ tbody th { padding: 0; width: 34%; max-width: 0; }
 .row-button svg { flex: none; }
 tr.picked > * { background: var(--tint); }
 .soft { color: var(--muted); }
+.opened td { height: auto; padding: 0 8px 0 40px; text-align: left; white-space: normal; }
+.opened span { margin-right: 12px; }
+tr:has(+ .opened) > * { border-bottom-color: transparent; }
+#moving { margin: 0; padding: 8px 8px 10px; font-size: 18px; font-weight: 700; }
+#moving:empty { display: none; }
 #note { margin: 0; padding: 12px 8px; font-size: 15px; color: var(--muted); }
 #note button { min-height: 0; padding: 0; font-size: 15px; }
 
@@ -114,10 +133,16 @@ tr.picked > * { background: var(--tint); }
 .cross.under { stroke: var(--land); stroke-width: 6; }
 .wedge { fill: var(--ink); fill-opacity: 0.13; stroke: var(--ink); stroke-width: 1.2; stroke-dasharray: 5 4; }
 .away { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-dasharray: 5 4; }
+.noticed { fill: var(--ink); stroke: var(--land); stroke-width: 2; }
+.noticing .sym { fill: var(--land); stroke: var(--land); }
+.noticing .cross { stroke: var(--land); }
 .tie { fill: none; stroke: var(--mark); stroke-width: 1; stroke-opacity: 0.55; }
 .quiet .cross:not(.under), .quiet .wedge, .quiet .away { stroke-opacity: 0.45; }
 .mast { cursor: pointer; }
 #sensing { margin-top: 16px; }
+/* A sensor's distance is dashed and empty; how exact a track is, solid and filled. */
+.exact { fill: var(--ink); fill-opacity: 0.1; stroke: var(--ink); stroke-width: 1.3; pointer-events: none; }
+.exact.quiet { fill-opacity: 0.04; stroke-opacity: 0.45; }
 .ring { fill: none; stroke: var(--line); stroke-width: 1.4; }
 .here { fill: var(--paper); stroke: var(--ink); stroke-width: 2; }
 .picked-ring { fill: none; stroke: var(--mark); stroke-width: 3; }
@@ -128,12 +153,23 @@ tr.picked > * { background: var(--tint); }
 .map g.track { cursor: pointer; }
 
 dialog { max-width: 640px; padding: 28px; border: 1px solid var(--ink); border-radius: 8px; background: var(--panel); color: var(--ink); }
+/* Only the reasons scroll, so the title and Close are always in view. */
+dialog[open] { display: flex; flex-direction: column; }
+dialog ul, dialog .scroll { overflow-y: auto; }
 dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 dialog ul { margin: 16px 0 24px; padding: 0; list-style: none; }
+dialog .scroll { width: 580px; max-width: 100%; margin: 8px 0 20px; }
+dialog h3 { margin: 16px 0 6px; font-size: 16px; }
+dialog p { margin: 8px 0; }
+dialog pre {
+  margin: 0; padding: 10px 12px; border-radius: 4px; background: var(--paper); font-size: 14px; line-height: 1.45;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
 dialog li { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 
 @media (max-width: 1000px) {
-  .height { display: none; }
+  #look:not(.unmeasured) .height { display: none; } /* range and bearing need the room */
+  #sensing .from-here { display: none; } /* a sensor's name needs the room more */
   #sentence { font-size: 30px; }
   .ask-side { padding: 20px 24px; gap: 16px; }
   .finish { bottom: -20px; }
@@ -142,20 +178,34 @@ dialog li { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap
   .list { padding: 8px 4px; }
   th, td { padding: 0 6px; }
   .row-button { gap: 4px; padding: 0 4px; font-size: 15px; }
-  tbody th { width: 40%; }
+  .opened td { padding: 0 6px 0 32px; }
+  #moving { padding: 4px 8px; font-size: 16px; }
+  #player { padding: 4px 12px; gap: 8px; }
+  #play { min-width: 108px; font-size: 16px; }
+  #speeds button { min-width: 44px; }
+  #clock { font-size: 15px; }
 }
 /* The Raspberry Pi's own touch screen is 800 by 480. */
 @media (max-height: 560px) {
   #sentence { font-size: 24px; line-height: 1.7; }
-  .ask-side { padding: 12px 24px; gap: 10px; }
-  .finish { bottom: -12px; padding: 8px 0; }
+  .ask-side { padding: 8px 24px 12px; gap: 6px; }
+  #question { gap: 8px; }
+  #choices { gap: 8px; }
+  .finish { bottom: -12px; padding: 8px 0; column-gap: 8px; }
   .finish span { display: none; }
-  .choice { min-width: 104px; min-height: 60px; }
+  dialog { padding: 14px 20px; }
+  dialog .scroll { margin: 0 0 12px; } /* so some of what is further down shows that there is more */
+  .choice { flex-direction: row; gap: 8px; min-width: 0; min-height: 48px; padding: 4px 12px; }
+  .choice[aria-pressed="true"] { padding: 2px 10px; }
+  .choice strong { font-size: 18px; }
+  #question[data-open="fade"] .choice span { display: none; } /* all four say the same, and take a line each */
 }
 @media (max-width: 640px) {
   #ask { grid-template-columns: minmax(0, 1fr); }
+  .ask-side { scroll-padding-bottom: 168px; }
   #preview { display: none; }
   .both { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
   .list { border-left: 0; border-top: 1px solid var(--line); }
-  header, .header-side { flex-wrap: wrap; }
+  header, .header-side, #player { flex-wrap: wrap; }
+  #moment { flex-basis: 100%; }
 }

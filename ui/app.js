@@ -17,6 +17,10 @@ const KINDS = {
   remoteid: { one: "Remote ID drone", many: "Remote ID drones", shape: "drone" },
   cat048: { many: "radar detections" },
   sapient: { many: "sensor detections" },
+  krakensdr: { many: "KrakenSDR radio signals" },
+  batear: { many: "Batear sound alarms" },
+  "batear-wired": { many: "wired Batear sound alarms" },
+  volanti: { many: "VolAnti sound alarms" },
 };
 const kind = (feed) => KINDS[feed] ?? { one: feed, many: feed, shape: "other" };
 const SHAPES = {
@@ -36,6 +40,7 @@ let typed = null; // a node position being typed: { lat, lon } as text
 let picked = null; // the track or sensor picked on the map or in the list
 let asked = 0; // counts requests, so a slow answer never overwrites a newer one
 let waiting = null; // stops the request still unanswered, when a newer one replaces it
+let pressed = 0; // while a button is held down: when to stop waiting for it to come up
 let problem = ""; // why what a person last asked for was refused, shown until they ask for something else
 
 // ---- Talking to Roost
@@ -88,6 +93,21 @@ async function ask(method, path, settings) {
   return true;
 }
 
+/** One track's record as Pidgin gave it, or null when Roost does not have it or does not answer. */
+async function askRecord(id) {
+  try {
+    const reply = await fetch("/api/record", {
+      method: "POST",
+      signal: AbortSignal.timeout(PATIENCE),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    return reply.ok ? await reply.json() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The last answer once Roost has gone quiet: everything in it is as old as it is now, and none of it is live. */
 function outdated() {
   const more = Math.round((performance.now() - answeredAt) / 1000);
@@ -115,6 +135,7 @@ async function follow() {
 }
 
 function trouble(text) {
+  if ($("trouble").textContent === text) return; // a screen reader reads it out each time it is set
   $("trouble").textContent = text;
   $("trouble").hidden = !text;
 }
@@ -146,14 +167,24 @@ function replace(parent, ...children) {
 }
 
 const nameOf = (t) => t.name ?? `${kind(t.feed).one} ${t.native_id}`;
+const SENSORS = { radar: "Radar", rf: "Radio sensor", acoustic: "Sound sensor" };
 /** Pidgin's ID for a sensor, without the feed's name, and a long one cut to what tells two apart. */
 const sensorName = (s) => {
   const id = s.id.replace(`${s.feed}:`, "");
-  return `${s.radar ? "Radar" : "Sensor"} ${/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id) ? id.slice(0, 8) : id}`;
+  return `${SENSORS[s.modality] ?? "Sensor"} ${/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id) ? id.slice(0, 8) : id}`;
 };
-const labelOf = ({ text, confidence }) => (confidence === null ? text : `${text}, ${Math.round(confidence * 100)}%`);
+/** What to call one of a feed inside a sentence. A name that starts with an abbreviation keeps its capitals. */
+const oneOf = (feed) => {
+  const { one, many } = kind(feed);
+  return many[0] === many[0].toLowerCase() ? one[0].toLowerCase() + one.slice(1) : one;
+};
+const labelOf = ({ text, confidence }) => text.replaceAll("_", " ") + (confidence === null ? "" : `, ${Math.round(confidence * 100)}%`);
 const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const km = (n) => (n < 100 ? n.toFixed(1) : n.toFixed(0)) + " km";
+const about = (m) => (m < 1000 ? `${Math.max(1, Math.round(m))} m` : `${(m / 1000).toFixed(1)} km`);
+const utc = (ms, look) => new Date(ms).toLocaleString("en-GB", { timeZone: "UTC", ...look });
+const day = (ms) => utc(ms, { day: "numeric", month: "short", year: "numeric" });
+const time = (ms) => utc(ms, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const degrees = (n) => `${String(Math.round(n) % 360).padStart(3, "0")}°`;
 const age = (s) => (s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` : `${Math.floor(s / 3600)} h`);
 /** Whether range and bearing are from somewhere a person chose, not from the middle of whatever is heard. */
@@ -223,7 +254,7 @@ const questions = {
     text: "How far out do you want to see?",
     choices() {
       // Round distances, up to the first that holds everything heard.
-      const { tracks, sensed_km } = answer.view;
+      const { tracks, sensed_km, center } = answer.view;
       const far = tracks.map((t) => t.range_km ?? 0);
       const farthest = Math.max(sensed_km, ...far);
       const steps = [1, 2, 5, 10, 20, 50, 100, 200, 500];
@@ -231,8 +262,10 @@ const questions = {
       const end = last < 0 ? steps.length : Math.max(last + 1, 3);
       const offer = new Set(steps.slice(end - 3, end));
       if (draft.range_km !== "fit") offer.add(draft.range_km);
+      // With no middle there is nothing to measure from, so how many are within reach is not known.
+      const within = (r) => (tracks.length && !center ? STATES.unknown : count(far.filter((d) => d <= r).length, "track"));
       return [
-        ...[...offer].sort((a, b) => a - b).map((r) => choice(`km${r}`, `${r} km`, count(far.filter((d) => d <= r).length, "track"), draft.range_km === r, () => set({ range_km: r }))),
+        ...[...offer].sort((a, b) => a - b).map((r) => choice(`km${r}`, `${r} km`, within(r), draft.range_km === r, () => set({ range_km: r }))),
         choice("fit", "Any distance", "Fits them all", draft.range_km === "fit", () => set({ range_km: "fit" })),
       ];
     },
@@ -248,11 +281,16 @@ const questions = {
         choice("here", "This node", "You type where it is", Boolean(here), () => {
           typed = { lat: String(center.lat_deg ?? ""), lon: String(center.lon_deg ?? "") };
           draw();
-          document.querySelector("[data-key=lat]").focus();
+          document.querySelector("[data-key=lat]").focus({ preventScroll: true });
+          showTyped();
         }),
       ];
       if (tracks.length) {
-        parts.push(choice("follow", "One of the tracks", "The map follows it", Boolean(center.follow) && !typed, () => ((typed = null), set({ center: { follow: tracks[0].id } }))));
+        parts.push(choice("follow", "One of the tracks", "The map follows it", Boolean(center.follow) && !typed, () => {
+          typed = null;
+          set({ center: { follow: tracks[0].id } });
+          showTyped();
+        }));
       }
       if (here) parts.push(typeNode());
       else if (center.follow) parts.push(pickTrack(tracks));
@@ -268,6 +306,9 @@ const questions = {
   },
 };
 
+/** Bring what a choice opened out from behind the bar at the bottom. */
+const showTyped = () => document.querySelector(".typed").scrollIntoView({ block: "nearest" });
+
 /** The position being typed, or null while it is not one. */
 function typedPosition() {
   const [lat_deg, lon_deg] = [typed.lat, typed.lon].map((v) => (v.trim() ? Number(v) : NaN));
@@ -278,7 +319,7 @@ function typeNode() {
   typed ??= { lat: String(draft.center.lat_deg), lon: String(draft.center.lon_deg) };
   const box = (key, label, example) =>
     el("label", {}, label, el("input", {
-      "data-key": key, value: typed[key], placeholder: example, inputmode: "text", autocomplete: "off",
+      "data-key": key, value: typed[key], placeholder: example, inputmode: "text", autocomplete: "off", "aria-describedby": "typed-help",
       oninput: (e) => {
         typed[key] = e.target.value;
         const center = typedPosition();
@@ -304,10 +345,12 @@ function drawAsk() {
   // Someone typing or choosing from a list is not interrupted by the next answer.
   if (!["INPUT", "SELECT"].includes(document.activeElement.tagName) || $("question").dataset.open !== open) {
     $("question").dataset.open = open;
-    $("question-text").textContent = questions[open].text;
+    if ($("question-text").textContent !== questions[open].text) $("question-text").textContent = questions[open].text;
     replace($("choices"), ...questions[open].choices());
   }
-  $("next").hidden = open === QUESTIONS.at(-1);
+  // It keeps its room when it goes, so a second tap on it does not land on Cancel.
+  $("next").style.visibility = open === QUESTIONS.at(-1) ? "hidden" : "";
+  $("cancel").hidden = !answer.answered; // the first time, there is no view to go back to
   drawMap($("preview"), false);
 }
 
@@ -331,15 +374,20 @@ const sensorSymbol = () => [
 ];
 
 /** Draw a sensor and what it sensed: a cross where something is, a wedge the way it is, a circle as far
-    as it is. Returns where the crosses are, and the names to write with where each belongs. */
+    as it is, and the sensor itself filled in when it only noticed something. Returns
+    where the crosses are, and the names to write with where each belongs. */
 function drawSensor(picture, s, spot, scale, labels) {
   const at = s.at && spot(s.at);
   const [crosses, names] = [[], []];
   const group = svg("g", { class: `sensor${s.quiet ? " quiet" : ""}` });
+  let near = false;
   for (const { label, mark } of s.drawn) {
     let by;
     if (mark.at) crosses.push((by = spot(mark.at)));
-    else if (mark.between) {
+    else if (mark.near) {
+      near = true;
+      by = spot(mark.near);
+    } else if (mark.between) {
       const [from, a, b] = [mark.between.from, ...mark.between.ends].map(spot);
       group.append(svg("path", { class: "wedge", d: `M${a.x} ${a.y} L${from.x} ${from.y} L${b.x} ${b.y}` }));
       const [x, y] = [(a.x + b.x) / 2 - from.x, (a.y + b.y) / 2 - from.y];
@@ -351,7 +399,7 @@ function drawSensor(picture, s, spot, scale, labels) {
       group.append(svg("circle", { class: "away", cx: from.x, cy: from.y, r }));
       by = { x: from.x, y: from.y + r };
     }
-    if (label) names.push({ name: labelOf(label), at: by });
+    if (label) names.push({ name: labelOf(label), at: by, below: Boolean(mark.near) });
   }
   if (labels && at && s.id === picked) {
     group.append(svg("path", { class: "tie", d: crosses.map(({ x, y }) => `M${at.x} ${at.y} L${x} ${y}`).join("") }));
@@ -360,6 +408,10 @@ function drawSensor(picture, s, spot, scale, labels) {
   group.append(svg("path", { class: "cross under", d }), svg("path", { class: "cross", d }));
   if (at) {
     const mast = svg("g", { class: "mast", transform: `translate(${at.x} ${at.y})` }, ...sensorSymbol());
+    if (near && !s.quiet) {
+      mast.prepend(svg("circle", { class: "noticed", r: 15 }));
+      mast.classList.add("noticing");
+    }
     if (labels && s.id === picked) mast.append(svg("circle", { class: "picked-ring", r: 21 }));
     mast.append(svg("circle", { r: 22, fill: "transparent" }));
     mast.addEventListener("click", () => pick(s.id));
@@ -412,6 +464,11 @@ function drawMap(box, labels) {
   const placed = tracks.filter((t) => t.inside).map((t) => ({ t, ...spot(t) }));
   for (const { x, y } of placed) taken.push({ x: x - 9, y: y - 9, w: 18, h: 18 });
   for (const { t, x, y } of placed) {
+    // Where the source says it may be. One no bigger than the track's own mark would only blur it.
+    const r = (t.exact_m.known / 1000) * scale;
+    if (r > 13) picture.append(svg("circle", { class: `exact${t.quiet ? " quiet" : ""}`, cx: x, cy: y, r }));
+  }
+  for (const { t, x, y } of placed) {
     const group = svg("g", { class: `track${t.quiet ? " quiet" : ""}`, transform: `translate(${x} ${y})` });
     if (t.course_deg !== null && t.speed_mps !== null) {
       const a = (t.course_deg * Math.PI) / 180;
@@ -428,7 +485,7 @@ function drawMap(box, labels) {
     const crosses = sensed.flatMap((s) => s.crosses).map(({ x, y }) => ({ x: x - 6, y: y - 6, w: 12, h: 12 }));
     /** Write a name beside a place, clear of the crosses: a detection's always, the others' if it can be. What finds no room is left out. */
     const label = (name, { x, y }, gap, east = false, look = "") => {
-      const long = name.length * 9.5 + 4;
+      const long = name.length * (look ? 8.5 : 9.5) + 4; // what was sensed is in lighter letters
       const [right, left, below, above] = [
         { x: x + gap, y: y - 9 }, { x: x - gap - long, y: y - 9, anchor: "end" },
         { x: x - long / 2, y: y + gap - 4, anchor: "middle" }, { x: x - long / 2, y: y - gap - 16, anchor: "middle" },
@@ -449,10 +506,10 @@ function drawMap(box, labels) {
     ];
     for (const n of names.sort((a, b) => (b.id === picked) - (a.id === picked))) label(n.name, n.at, n.id === picked ? 26 : 16, n.east);
     const said = []; // a thing reported again and again in one place is named once
-    for (const { name, at } of sensed.flatMap((s) => s.names)) {
+    for (const { name, at, below } of sensed.flatMap((s) => s.names)) {
       if (said.some((o) => o.name === name && Math.hypot(o.at.x - at.x, o.at.y - at.y) < 60)) continue;
       said.push({ name, at });
-      label(name, at, 11, false, "sensed-name");
+      label(name, at, below ? 18 : 11, below, "sensed-name");
     }
     taken.push(...crosses);
   }
@@ -486,11 +543,19 @@ const redraw = () => answer && draw();
 function pick(id) {
   picked = picked === id ? null : id;
   draw();
+  if (opened.line.isConnected) for (const line of [opened.line, rows.get(picked).line]) line.scrollIntoView({ block: "nearest" });
 }
 
 const STATES = { unknown: "not known", absent: "not sent", withheld: "held back" };
 
 const rows = new Map(); // each track's row, kept so that only what differs is changed
+
+// What opens under the row of the picked track. There is one, moved to whichever that is.
+const opened = (() => {
+  const exact = el("span");
+  const more = el("button", { class: "quiet-button", onclick: () => showRecord(picked) }, "See the record");
+  return { exact, line: el("tr", { class: "picked opened" }, el("td", { colspan: 5 }, exact, more)) };
+})();
 
 function put(node, words, look) {
   if (node.textContent !== words) node.textContent = words;
@@ -513,7 +578,7 @@ function fillRow({ line, button, icon, name, cells }, t) {
   if (icon.classList.contains("quiet") !== t.quiet) icon.classList.toggle("quiet", t.quiet);
   put(name, nameOf(t), "");
   put(cells[0], t.range_km === null ? "–" : km(t.range_km), "from-here");
-  put(cells[1], t.bearing_deg === null ? "–" : degrees(t.bearing_deg), "from-here");
+  put(cells[1], t.bearing_deg === null || t.id === answer.settings.center.follow ? "–" : degrees(t.bearing_deg), "from-here");
   put(cells[2], height, typeof t.height === "string" ? "height soft" : "height");
   put(cells[3], age(t.age_s), t.quiet ? "soft" : "");
 }
@@ -522,7 +587,20 @@ function drawRows(tracks) {
   const body = $("rows");
   const focused = body.contains(document.activeElement) && document.activeElement;
   const gone = new Set(rows.keys());
-  let next = body.firstChild; // the row that is where the next track's row belongs
+  let next = body.firstChild; // the line that is where the next one belongs
+  const place = (line) => {
+    if (next && next !== line && next.nextSibling === line) {
+      // The one in the way moved down the list. Taking it out saves moving everyone it passed.
+      next.remove();
+      next = line;
+    }
+    if (next === line) next = next.nextSibling;
+    else body.insertBefore(line, next);
+  };
+  if (!tracks.some((t) => t.id === picked)) {
+    if (next === opened.line) next = next.nextSibling;
+    opened.line.remove();
+  }
   for (const t of tracks) {
     gone.delete(t.id);
     let row = rows.get(t.id);
@@ -532,13 +610,11 @@ function drawRows(tracks) {
       rows.set(t.id, (row = makeRow(t)));
     }
     fillRow(row, t);
-    if (next && next !== row.line && next.nextSibling === row.line) {
-      // The one in the way moved down the list. Taking it out saves moving everyone it passed.
-      next.remove();
-      next = row.line;
-    }
-    if (next === row.line) next = next.nextSibling;
-    else body.insertBefore(row.line, next);
+    place(row.line);
+    if (t.id !== picked) continue;
+    const exact = t.exact_m.known;
+    put(opened.exact, exact ? `Exact to about ${about(exact)}` : `How exact: ${STATES[t.exact_m]}`, "");
+    place(opened.line);
   }
   for (const id of gone) {
     rows.get(id).line.remove();
@@ -566,12 +642,14 @@ function drawLook() {
   const missing = feeds.filter((f) => !f.hearing && show !== "all" && show.includes(f.feed)).map((f) => kind(f.feed).many);
   const { recording } = answer.source;
   $("hearing").textContent = [
-    ...(recording ? [recording.ended ? "Recording ended" : "Playing a recording"] : []),
-    `${recording ? "hearing" : "Hearing"} ${count(feeds.filter((f) => f.hearing).length, "feed")}`,
+    recording ? `Recording from ${day(recording.at_ms)}, not live` : `Hearing ${count(feeds.filter((f) => f.hearing).length, "feed")}`,
     ...(missing.length ? [`not hearing ${and(missing)}`] : []),
   ].join(", ");
+  $("player").hidden = !recording; // first, because it takes room from the map
   const off = drawMap($("map"), true);
   $("look").classList.toggle("unmeasured", !measured());
+  drawPlayer(recording);
+  drawMoving(tracks.filter((t) => t.inside && !t.quiet));
   drawRows(tracks.filter((t) => t.inside));
   drawSensors(sensors);
   const outside = tracks.filter((t) => !t.inside).length;
@@ -589,6 +667,100 @@ function drawLook() {
   replace($("note"), notes.join(" ") + " ", ...(refused ? [el("button", { class: "quiet-button", "data-key": "why", onclick: showWhy }, "See why")] : []));
 }
 
+/** Say in a line what is moving, of the tracks still heard in this view. One that sent no speed is not guessed at. */
+function drawMoving(tracks) {
+  const kinds = Map.groupBy(tracks.filter((t) => t.speed_mps > MOVING), (t) => kind(t.feed).many);
+  const moving = [...kinds].sort(([a], [b]) => a.localeCompare(b));
+  const silent = tracks.filter((t) => t.speed_mps === null).length;
+  const said = [];
+  if (moving.length) {
+    const alone = moving.length === 1 && moving[0][1].length === 1;
+    said.push(`${and(moving.map(([many, all]) => count(all.length, oneOf(all[0].feed), many)))} ${alone ? "is" : "are"} moving in this view.`);
+  } else if (tracks.length > silent) said.push("Nothing is seen moving in this view.");
+  if (silent) said.push(`${count(silent, "track")} sent no speed.`);
+  const words = said.join(" ");
+  if ($("moving").textContent !== words) $("moving").textContent = words;
+}
+const MOVING = 0.5; // metres a second, about a knot; slower is what a still thing's position jitters by
+
+// ---- The recording
+
+const SPEEDS = [1, 10, 60];
+let sliding = false; // while a person holds the slider, it is theirs
+let wanted = null; // the moment they have slid to and Roost has not been asked for yet
+
+let playing = Promise.resolve(); // the last change asked for; the next waits for it, or a newer request would cut it off
+const play = (change) => (playing = playing.then(async () => (await ask("PUT", "/api/playback", change())) && draw()));
+
+function drawPlayer(recording) {
+  if (!recording) return;
+  const { first_ms, at_ms, last_ms, speed, paused, ended } = recording;
+  const words = ended ? "Play again" : paused ? "Play" : "Pause";
+  if ($("play").textContent !== words) $("play").textContent = words;
+  for (const button of $("speeds").children) button.ariaPressed = Number(button.dataset.speed) === speed;
+  if (sliding) return;
+  Object.assign($("moment"), { min: first_ms, max: last_ms, value: at_ms });
+  drawClock(at_ms, recording);
+}
+
+function drawClock(at_ms, { first_ms, last_ms }) {
+  const words = day(first_ms) === day(last_ms) ? [time(at_ms), ` of ${time(last_ms)} UTC`] : [`${utc(at_ms, { day: "numeric", month: "short" })} ${time(at_ms)}`, " UTC"];
+  $("clock").replaceChildren(el("strong", {}, words[0]), words[1]);
+  $("moment").ariaValueText = words[0];
+}
+
+$("speeds").append(...SPEEDS.map((n) => el("button", { "data-speed": n, onclick: () => play(() => ({ speed: n })) }, `${n}x`)));
+$("play").addEventListener("click", () =>
+  play(() => {
+    const { paused, ended } = answer.source.recording;
+    return { paused: !paused && !ended };
+  }),
+);
+$("moment").addEventListener("input", async () => {
+  pressed = 0; // drawing does not touch the slider, so the map can follow it
+  sliding = true;
+  const idle = wanted === null;
+  wanted = Number($("moment").value);
+  drawClock(wanted, answer.source.recording);
+  // One moment is asked for at a time, and the newest next.
+  for (let to = null; idle && to !== wanted; ) await play(() => ({ at_ms: (to = wanted) }));
+  if (idle) wanted = null;
+});
+$("moment").addEventListener("change", () => (sliding = false));
+
+// ---- A track's record
+
+async function showRecord(id) {
+  const name = nameOf(answer.view.tracks.find((t) => t.id === id));
+  const record = await askRecord(id);
+  const part = (title, words) => [el("h3", {}, title), el("pre", {}, words)];
+  $("record-title").textContent = `${name}, the record as received`;
+  if (record) {
+    const { raw_b64: raw, ...payload } = record.payload;
+    const { text, hex } = sentAs(raw, record.payload.content_type);
+    const at = record.time.received_at?.s;
+    $("record-parts").replaceChildren(
+      ...(at ? [el("p", {}, `Received ${day(at * 1000)}, ${time(at * 1000)} UTC.`)] : []),
+      ...part(`What the ${oneOf(record.source.system)} feed sent${hex ? ", as hex bytes" : ""}`, text ?? hex),
+      ...part("What Pidgin made of it", JSON.stringify({ ...record, payload }, null, 2)),
+    );
+  } else $("record-parts").replaceChildren(el("p", {}, "Roost could not give this record. Close this and try again."));
+  $("record").showModal();
+  $("record-parts").scrollTop = 0;
+}
+
+/** A source's own bytes: as text when they are text, with JSON broken into lines at its commas, and in hex when not. */
+function sentAs(raw, type) {
+  const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    if (/[^\P{Cc}\t\r\n]/u.test(text)) throw new Error("not text");
+    return { text: type.includes("json") ? text.replace(/"(?:\\.|[^"\\])*"|,\s*/g, (m) => (m[0] === "," ? ",\n" : m)) : text };
+  } catch {
+    return { hex: Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(" ") };
+  }
+}
+
 function showWhy() {
   $("reasons").replaceChildren(...answer.view.rejected.map((r) =>
     el("li", {}, el("strong", {}, `${r.count} from ${r.feed}: ${r.code.replaceAll("_", " ")}`), el("br"), r.detail)));
@@ -596,6 +768,8 @@ function showWhy() {
 }
 
 function draw() {
+  // Drawing makes new buttons, and a press that began on an old one would be lost.
+  if (performance.now() < pressed) return;
   $("ask").hidden = !draft;
   $("look").hidden = Boolean(draft);
   if (draft) drawAsk();
@@ -608,6 +782,15 @@ $("next").addEventListener("click", () => {
   open = QUESTIONS[QUESTIONS.indexOf(open) + 1];
   draw();
 });
+/** Leave the questions for the view Roost answered with. */
+function showLook() {
+  draft = null;
+  draw();
+  $("change").focus(); // the button that was pressed has gone, and the keyboard's place with it
+}
+$("cancel").addEventListener("click", async () => {
+  if (await ask("GET", "/api/view")) showLook();
+});
 $("show-view").addEventListener("click", async () => {
   if (typed && !typedPosition()) {
     open = "center";
@@ -617,14 +800,12 @@ $("show-view").addEventListener("click", async () => {
     $("typed-help").scrollIntoView({ block: "nearest" });
     return;
   }
-  if (await ask("PUT", "/api/settings", draft)) {
-    draft = null;
-    draw();
-  }
+  if (await ask("PUT", "/api/settings", draft)) showLook();
 });
 $("change").addEventListener("click", () => {
   startAsking();
   draw();
+  document.querySelector(".blank").focus();
 });
 const isNight = () => document.documentElement.classList.contains("night");
 function night(on) {
@@ -635,4 +816,7 @@ function night(on) {
 $("night").addEventListener("click", () => night(!isNight()));
 night(matchMedia("(prefers-color-scheme: dark)").matches);
 addEventListener("resize", redraw);
+// Not for longer than a press takes: one that ends outside the window must not freeze the map.
+addEventListener("pointerdown", () => (pressed = performance.now() + 1000), true);
+for (const over of ["pointerup", "pointercancel"]) addEventListener(over, () => (pressed = 0), true);
 follow();
