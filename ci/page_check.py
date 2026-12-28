@@ -220,6 +220,9 @@ def main():
         check("one line says what is moving", "return text('moving')", "4 aircraft, 4 boats and 2 drones are moving in this view.")
         check("only tracks whose source says they are inexact get a circle bigger than their mark",
               "return document.querySelectorAll('#map .exact').length", 1)
+        check("a press inside such a circle reaches what is under it",
+              "const at = document.querySelector('#map .exact').getBoundingClientRect();"
+              "return document.elementsFromPoint(at.x + at.width / 2, at.y + at.height * 0.95).some((e) => e.matches('.exact'))", False)
         check("a tapped track opens in view and says how exact it is",
               "tracks()[0].dispatchEvent(new MouseEvent('click', { bubbles: true })); await pause(); row('SYL44').click(); await pause();"
               "return [text('rows').includes('Exact to about 1.9 km'), document.querySelectorAll('.opened').length, whole('.opened button')]", [True, 1, True])
