@@ -162,7 +162,7 @@ def main():
             press("[data-key=follow]", pipe)
             press("#show-view", pipe)
             check("the track in the middle of the map has no bearing from itself",
-                  "await until(() => shown('look')); const cells = [...document.querySelectorAll('#rows tr')].map((r) => r.children[2].textContent);"
+                  "await until(() => shown('look')); const cells = [...document.querySelectorAll('#rows tr:not(.opened)')].map((r) => r.children[2].textContent);"
                   "return [cells[0], cells.slice(1).every((c) => c.endsWith('°'))]", ["–", True])
             check("range and bearing take the height's place",
                   "return [whole('#rows td.from-here'), getComputedStyle(document.querySelector('#rows .height')).display]", [True, "none"])
@@ -217,6 +217,18 @@ def main():
         check("sliding goes to that moment, forward and back, and the tracks with it",
               "slide(1); await until(() => text('play') === 'Play again' && tracks().length - live() === 1); slide(0.5);"
               "await until(() => live() === 10); return [seconds(), text('play')]", [90, "Play"])
+        check("only tracks whose source says they are inexact get a circle bigger than their mark",
+              "return document.querySelectorAll('#map .exact').length", 1)
+        check("a tapped track opens in view and says how exact it is",
+              "tracks()[0].dispatchEvent(new MouseEvent('click', { bubbles: true })); await pause(); row('SYL44').click(); await pause();"
+              "return [text('rows').includes('Exact to about 1.9 km'), document.querySelectorAll('.opened').length, whole('.opened button')]", [True, 1, True])
+        check("one that did not say how exact it is gets no number",
+              "row('Drone 1').click(); await pause(); return document.querySelector('.opened span').textContent", "How exact: not sent")
+        check("its record shows the very bytes its source sent",
+              "document.querySelector('.opened button').click(); await until(() => document.getElementById('record').open);"
+              "const words = [...document.querySelectorAll('#record h3')].map((h) => h.textContent);"
+              "const seen = [words[0], document.querySelector('#record pre').textContent.startsWith('fd '), whole('#record form button')];"
+              "document.querySelector('#record form button').click(); return seen", ["What the drone feed sent, as hex bytes", True, True])
         check("at 60 times the speed it reaches its end in seconds, and Play again starts it over",
               "document.querySelector('[data-speed=\"60\"]').click(); document.getElementById('play').click();"
               "await until(() => text('play') === 'Play again'); document.querySelector('[data-speed=\"1\"]').click(); await pause();"
