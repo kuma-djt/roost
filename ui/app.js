@@ -17,6 +17,10 @@ const KINDS = {
   remoteid: { one: "Remote ID drone", many: "Remote ID drones", shape: "drone" },
   cat048: { many: "radar detections" },
   sapient: { many: "sensor detections" },
+  krakensdr: { many: "KrakenSDR radio signals" },
+  batear: { many: "Batear sound alarms" },
+  "batear-wired": { many: "wired Batear sound alarms" },
+  volanti: { many: "VolAnti sound alarms" },
 };
 const kind = (feed) => KINDS[feed] ?? { one: feed, many: feed, shape: "other" };
 const SHAPES = {
@@ -148,12 +152,13 @@ function replace(parent, ...children) {
 }
 
 const nameOf = (t) => t.name ?? `${kind(t.feed).one} ${t.native_id}`;
+const SENSORS = { radar: "Radar", rf: "Radio sensor", acoustic: "Sound sensor" };
 /** Pidgin's ID for a sensor, without the feed's name, and a long one cut to what tells two apart. */
 const sensorName = (s) => {
   const id = s.id.replace(`${s.feed}:`, "");
-  return `${s.radar ? "Radar" : "Sensor"} ${/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id) ? id.slice(0, 8) : id}`;
+  return `${SENSORS[s.modality] ?? "Sensor"} ${/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id) ? id.slice(0, 8) : id}`;
 };
-const labelOf = ({ text, confidence }) => (confidence === null ? text : `${text}, ${Math.round(confidence * 100)}%`);
+const labelOf = ({ text, confidence }) => text.replaceAll("_", " ") + (confidence === null ? "" : `, ${Math.round(confidence * 100)}%`);
 const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const km = (n) => (n < 100 ? n.toFixed(1) : n.toFixed(0)) + " km";
 const degrees = (n) => `${String(Math.round(n) % 360).padStart(3, "0")}°`;
@@ -345,15 +350,20 @@ const sensorSymbol = () => [
 ];
 
 /** Draw a sensor and what it sensed: a cross where something is, a wedge the way it is, a circle as far
-    as it is. Returns where the crosses are, and the names to write with where each belongs. */
+    as it is, and the sensor itself filled in when it only noticed something. Returns
+    where the crosses are, and the names to write with where each belongs. */
 function drawSensor(picture, s, spot, scale, labels) {
   const at = s.at && spot(s.at);
   const [crosses, names] = [[], []];
   const group = svg("g", { class: `sensor${s.quiet ? " quiet" : ""}` });
+  let near = false;
   for (const { label, mark } of s.drawn) {
     let by;
     if (mark.at) crosses.push((by = spot(mark.at)));
-    else if (mark.between) {
+    else if (mark.near) {
+      near = true;
+      by = spot(mark.near);
+    } else if (mark.between) {
       const [from, a, b] = [mark.between.from, ...mark.between.ends].map(spot);
       group.append(svg("path", { class: "wedge", d: `M${a.x} ${a.y} L${from.x} ${from.y} L${b.x} ${b.y}` }));
       const [x, y] = [(a.x + b.x) / 2 - from.x, (a.y + b.y) / 2 - from.y];
@@ -365,7 +375,7 @@ function drawSensor(picture, s, spot, scale, labels) {
       group.append(svg("circle", { class: "away", cx: from.x, cy: from.y, r }));
       by = { x: from.x, y: from.y + r };
     }
-    if (label) names.push({ name: labelOf(label), at: by });
+    if (label) names.push({ name: labelOf(label), at: by, below: Boolean(mark.near) });
   }
   if (labels && at && s.id === picked) {
     group.append(svg("path", { class: "tie", d: crosses.map(({ x, y }) => `M${at.x} ${at.y} L${x} ${y}`).join("") }));
@@ -374,6 +384,10 @@ function drawSensor(picture, s, spot, scale, labels) {
   group.append(svg("path", { class: "cross under", d }), svg("path", { class: "cross", d }));
   if (at) {
     const mast = svg("g", { class: "mast", transform: `translate(${at.x} ${at.y})` }, ...sensorSymbol());
+    if (near && !s.quiet) {
+      mast.prepend(svg("circle", { class: "noticed", r: 15 }));
+      mast.classList.add("noticing");
+    }
     if (labels && s.id === picked) mast.append(svg("circle", { class: "picked-ring", r: 21 }));
     mast.append(svg("circle", { r: 22, fill: "transparent" }));
     mast.addEventListener("click", () => pick(s.id));
@@ -442,7 +456,7 @@ function drawMap(box, labels) {
     const crosses = sensed.flatMap((s) => s.crosses).map(({ x, y }) => ({ x: x - 6, y: y - 6, w: 12, h: 12 }));
     /** Write a name beside a place, clear of the crosses: a detection's always, the others' if it can be. What finds no room is left out. */
     const label = (name, { x, y }, gap, east = false, look = "") => {
-      const long = name.length * 9.5 + 4;
+      const long = name.length * (look ? 8.5 : 9.5) + 4; // what was sensed is in lighter letters
       const [right, left, below, above] = [
         { x: x + gap, y: y - 9 }, { x: x - gap - long, y: y - 9, anchor: "end" },
         { x: x - long / 2, y: y + gap - 4, anchor: "middle" }, { x: x - long / 2, y: y - gap - 16, anchor: "middle" },
@@ -463,10 +477,10 @@ function drawMap(box, labels) {
     ];
     for (const n of names.sort((a, b) => (b.id === picked) - (a.id === picked))) label(n.name, n.at, n.id === picked ? 26 : 16, n.east);
     const said = []; // a thing reported again and again in one place is named once
-    for (const { name, at } of sensed.flatMap((s) => s.names)) {
+    for (const { name, at, below } of sensed.flatMap((s) => s.names)) {
       if (said.some((o) => o.name === name && Math.hypot(o.at.x - at.x, o.at.y - at.y) < 60)) continue;
       said.push({ name, at });
-      label(name, at, 11, false, "sensed-name");
+      label(name, at, below ? 18 : 11, below, "sensed-name");
     }
     taken.push(...crosses);
   }
