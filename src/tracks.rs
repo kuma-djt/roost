@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pidgin_core::envelope::{Detection, Position};
+use pidgin_core::envelope::{Bearing, Detection, Position};
 use pidgin_core::{Envelope, Tri};
 use serde::Serialize;
 
@@ -58,7 +58,8 @@ struct Track {
 #[derive(Debug)]
 struct Sensor {
     feed: String,
-    radar: bool,
+    /// How it senses, in Pidgin's word: `radar`, `rf`, `acoustic`.
+    modality: Option<String>,
     at: Option<Point>,
     heard_ms: u64,
     /// Oldest first, one for each ID.
@@ -96,6 +97,8 @@ enum Place {
         from: Point,
         km: f64,
     },
+    /// Only that its sensor, there then, noticed it.
+    Near(Point),
     Nowhere,
 }
 
@@ -167,6 +170,8 @@ pub enum Mark {
         from: Spot,
         km: f64,
     },
+    /// Noticed by the sensor there, and nothing says which way or how far off.
+    Near(Spot),
 }
 
 #[derive(Debug, Serialize)]
@@ -179,7 +184,7 @@ pub struct Drawn {
 pub struct ShownSensor {
     pub id: String,
     pub feed: String,
-    pub radar: bool,
+    pub modality: Option<String>,
     /// None when nothing says where the sensor is, or while the map has no middle.
     pub at: Option<Spot>,
     /// Seconds since its last detection.
@@ -267,18 +272,21 @@ impl Tracks {
     fn detection(&mut self, at_ms: u64, e: &Envelope, d: &Detection) {
         let feed = &e.source.system;
         let (id, at) = match &d.sensor {
-            Tri::Present(s) => (present(&s.id), position(&s.position)),
-            Tri::Unknown | Tri::Absent => (None, None),
+            Tri::Present(s) => (present(&s.id), &s.position),
+            Tri::Unknown | Tri::Absent => (None, &Tri::Absent),
         };
         let sensor = self.sensors.entry(id.unwrap_or(feed).into()).or_insert_with(|| Sensor {
             feed: feed.clone(),
-            radar: false,
+            modality: None,
             at: None,
             heard_ms: at_ms,
             detections: Vec::new(),
         });
-        sensor.radar |= present(&d.modality) == Some("radar");
-        sensor.at = at.or(sensor.at);
+        sensor.modality = sensor.modality.take().or(present(&d.modality).map(String::from));
+        // Unknown is not the same as unsaid: a sensor that lost its GPS is no longer where it was.
+        if !matches!(at, Tri::Absent) {
+            sensor.at = position(at);
+        }
         sensor.heard_ms = at_ms;
         sensor.detections.retain(|old| old.id != e.identity.entity_id);
         if sensor.detections.len() == KEPT {
@@ -320,7 +328,7 @@ impl Tracks {
                 let detected = detections.iter().filter_map(|d| match d.place {
                     Place::At(at) => Some((at, 0.0)),
                     Place::Away { from, km } => Some((from, km)),
-                    Place::Toward { .. } | Place::Nowhere => None,
+                    Place::Toward { .. } | Place::Near(_) | Place::Nowhere => None,
                 });
                 s.at.map(|at| (at, 0.0)).into_iter().chain(detected)
             })
@@ -382,7 +390,7 @@ impl Tracks {
             .map(|(id, s, detections)| ShownSensor {
                 id: id.clone(),
                 feed: s.feed.clone(),
-                radar: s.radar,
+                modality: s.modality.clone(),
                 at: center.zip(s.at).map(|(center, at)| spot(center, at)),
                 age_s: now_ms.saturating_sub(s.heard_ms) / 1000,
                 quiet: quiet(&s.feed, s.heard_ms),
@@ -466,9 +474,14 @@ fn position(v: &Tri<Position>) -> Option<Point> {
     }
 }
 
-/// The class the source was surest of; the first it named, when it gave no confidence.
+/// The class the source was surest of; the first it named, when it gave no confidence. A signal
+/// nobody classed goes by its frequency.
 fn label(d: &Detection) -> Option<Label> {
-    let Tri::Present(classes) = &d.classes else { return None };
+    let Tri::Present(classes) = &d.classes else {
+        let Tri::Present(signal) = &d.signal else { return None };
+        let Tri::Present(hz) = signal.center_freq_hz else { return None };
+        return Some(Label { text: frequency(hz), confidence: None });
+    };
     let labels = classes.iter().map(|c| {
         let confidence = match c.confidence {
             Tri::Present(v) => Some(v),
@@ -479,8 +492,16 @@ fn label(d: &Detection) -> Option<Label> {
     labels.reduce(|best, next| if next.confidence > best.confidence { next } else { best })
 }
 
+/// A frequency as a radio's dial has it, to a thousandth of its unit.
+fn frequency(hz: f64) -> String {
+    let (size, unit) =
+        [(1e9, "GHz"), (1e6, "MHz"), (1e3, "kHz")].into_iter().find(|u| hz >= u.0).unwrap_or((1.0, "Hz"));
+    format!("{} {unit}", (hz / size * 1000.0).round() / 1000.0)
+}
+
 /// Where the target is, or the best the source said about it. A direction counts only from true
-/// north: the map has no correction for any other. All but a position need the sensor's own, `from`.
+/// north: the map has no correction for any other. All but a position need the sensor's own, `from`,
+/// and that alone still says who noticed it.
 fn place(e: &Envelope, d: &Detection, from: Option<Point>) -> Place {
     let target = match &e.space {
         Tri::Present(space) => position(&space.position),
@@ -490,16 +511,33 @@ fn place(e: &Envelope, d: &Detection, from: Option<Point>) -> Place {
         return Place::At(at);
     }
     let Some(from) = from else { return Place::Nowhere };
-    match (&d.bearing, &d.range) {
-        (Tri::Present(b), _) if present(&b.reference) == Some("true") => {
+    let direction = match &d.bearing {
+        Tri::Present(b) => true_azimuth(b, d).map(|azimuth_deg| (azimuth_deg, b)),
+        Tri::Unknown | Tri::Absent => None,
+    };
+    match (direction, &d.range) {
+        (Some((azimuth_deg, b)), _) => {
             let error_deg = match &b.error {
                 Tri::Present(e) => e.value_deg,
                 Tri::Unknown | Tri::Absent => 0.0,
             };
-            Place::Toward { from, azimuth_deg: b.azimuth_deg, error_deg }
+            Place::Toward { from, azimuth_deg, error_deg }
         }
         (_, Tri::Present(r)) => Place::Away { from, km: r.value_m / 1000.0 },
-        _ => Place::Nowhere,
+        _ => Place::Near(from),
+    }
+}
+
+/// A bearing from true north: as sent, or from the sensor's own front when the record says which way
+/// that faces, as Pidgin's spec has it. None when nothing ties it to true north.
+fn true_azimuth(b: &Bearing, d: &Detection) -> Option<f64> {
+    match (present(&b.reference)?, &d.sensor) {
+        ("true", _) => Some(b.azimuth_deg),
+        ("sensor", Tri::Present(s)) => match &s.heading {
+            Tri::Present(h) if present(&h.reference) == Some("true") => Some((h.value_deg + b.azimuth_deg) % 360.0),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -514,6 +552,7 @@ fn mark(center: Point, radius_km: f64, d: &Detected) -> Option<Mark> {
             Some(Mark::Between { from: spot(center, from), ends })
         }
         Place::Away { from, km } => Some(Mark::Away { from: spot(center, from), km }),
+        Place::Near(from) => Some(Mark::Near(spot(center, from))),
         Place::Nowhere => None,
     }
 }

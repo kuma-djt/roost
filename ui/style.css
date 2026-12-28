@@ -118,6 +118,9 @@ tr.picked > * { background: var(--tint); }
 .cross.under { stroke: var(--land); stroke-width: 6; }
 .wedge { fill: var(--ink); fill-opacity: 0.13; stroke: var(--ink); stroke-width: 1.2; stroke-dasharray: 5 4; }
 .away { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-dasharray: 5 4; }
+.noticed { fill: var(--ink); stroke: var(--land); stroke-width: 2; }
+.noticing .sym { fill: var(--land); stroke: var(--land); }
+.noticing .cross { stroke: var(--land); }
 .tie { fill: none; stroke: var(--mark); stroke-width: 1; stroke-opacity: 0.55; }
 .quiet .cross:not(.under), .quiet .wedge, .quiet .away { stroke-opacity: 0.45; }
 .mast { cursor: pointer; }
@@ -141,6 +144,7 @@ dialog li { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap
 
 @media (max-width: 1000px) {
   #look:not(.unmeasured) .height { display: none; } /* range and bearing need the room */
+  #sensing .from-here { display: none; } /* a sensor's name needs the room more */
   #sentence { font-size: 30px; }
   .ask-side { padding: 20px 24px; gap: 16px; }
   .finish { bottom: -20px; }

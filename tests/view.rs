@@ -8,9 +8,23 @@ use roost::settings::{Center, Range, Settings, Show};
 use roost::tracks::{Mark, Reading, Tracks, View};
 use serde_json::{Value, json};
 
-/// Every format Pidgin takes in, at the commit Cargo.toml pins.
-const FEEDS: [&str; 10] =
-    ["adsb", "ais", "cat048", "cat062", "cot", "klv", "mavlink", "meshcore", "remoteid", "sapient"];
+/// Every format Pidgin takes in, as of v0.3.0.
+const FEEDS: [&str; 14] = [
+    "adsb",
+    "ais",
+    "batear",
+    "batear-wired",
+    "cat048",
+    "cat062",
+    "cot",
+    "klv",
+    "krakensdr",
+    "mavlink",
+    "meshcore",
+    "remoteid",
+    "sapient",
+    "volanti",
+];
 
 /// What Pidgin's own pidgin-adapt printed for one of its fixtures.
 fn pidgin(feed: &str, fixture: &str) -> Value {
@@ -278,7 +292,7 @@ fn a_detection_is_on_its_sensors_row_and_never_a_track() {
     let v = view(&[pidgin("sapient", "radar-range-bearing-true")], &Settings::default());
     assert_eq!((v.tracks.len(), v.no_position, v.not_tracks, v.sensors.len()), (0, 0, 0, 1));
     let s = &v.sensors[0];
-    assert_eq!((s.radar, s.count, s.no_place, s.more, s.quiet), (true, 1, 0, false, false));
+    assert_eq!((s.modality.as_deref(), s.count, s.no_place, s.more, s.quiet), (Some("radar"), 1, 0, false, false));
     let label = s.drawn[0].label.as_ref().unwrap();
     assert_eq!((label.text.as_str(), label.confidence), ("UAV", Some(0.8)));
     // Pidgin's fixture puts it 1,500 m from the sensor on 045, looking up 2 degrees: 1,499 m along the ground.
@@ -316,6 +330,68 @@ fn a_detection_with_no_position_is_drawn_by_what_its_sensor_knows() {
 }
 
 #[test]
+fn a_radio_direction_is_turned_by_the_way_its_sensor_faces() {
+    let toward = |heading: f64, azimuth: f64| {
+        let mut line = pidgin("krakensdr", "uca-moving");
+        let detection = &mut line["outcomes"][0]["envelope"]["detection"];
+        detection["sensor"]["position"] = json!({"lat_deg": 0.0, "lon_deg": 0.0});
+        detection["sensor"]["heading"]["value_deg"] = json!(heading);
+        detection["bearing"]["azimuth_deg"] = json!(azimuth);
+        let v = view(&[line], &around(0.0, 0.0));
+        assert_eq!(v.sensors[0].modality.as_deref(), Some("rf"));
+        let Mark::Between { ends: [a, b], .. } = v.sensors[0].drawn[0].mark else { panic!("a direction") };
+        assert_eq!(a, b, "no error was sent, so it is one line");
+        a.bearing_deg
+    };
+    for (heading, azimuth, bearing) in [(40.0, 75.0, 115.0), (270.0, 312.0, 222.0), (90.0, 0.0, 90.0)] {
+        assert!((toward(heading, azimuth) - bearing).abs() < 1e-6, "{heading} and {azimuth}");
+    }
+}
+
+#[test]
+fn a_sensor_that_only_noticed_something_is_where_it_is_drawn() {
+    for (feed, fixture, says) in [
+        ("krakensdr", "stationary-no-heading", "MHz"),
+        ("krakensdr", "linear-array", "MHz"),
+        ("batear", "det-03-alarm.json", "drone_detected"),
+        ("volanti", "alert-t4", "T4"),
+    ] {
+        let v = view(&[pidgin(feed, fixture)], &Settings::default());
+        let s = &v.sensors[0];
+        let Mark::Near(at) = s.drawn[0].mark else { panic!("{fixture}: {s:?}") };
+        assert_eq!((Some(at), s.no_place), (s.at, 0), "{fixture}");
+        assert!(s.drawn[0].label.as_ref().unwrap().text.ends_with(says), "{fixture}: {s:?}");
+    }
+}
+
+#[test]
+fn a_sensor_that_lost_its_position_is_not_left_at_its_old_one() {
+    // KrakenSDR's zeros for no GPS fix, which Pidgin reads as unknown.
+    let lost = later(pidgin("krakensdr", "no-gps-fix"), 5);
+    let v = view(&[pidgin("krakensdr", "uca-moving"), lost.clone()], &around(30.0, -97.0));
+    let s = &v.sensors[0];
+    assert_eq!((v.sensors.len(), s.at, s.count, s.no_place, s.drawn.len()), (1, None, 2, 1, 1));
+    // One that only leaves its position out is still where it was.
+    let mut silent = lost;
+    silent["outcomes"][0]["envelope"]["detection"]["sensor"].as_object_mut().unwrap().remove("position");
+    let v = view(&[pidgin("krakensdr", "uca-moving"), silent], &around(30.0, -97.0));
+    assert_eq!((v.sensors[0].at.is_some(), v.sensors[0].no_place), (true, 0));
+}
+
+#[test]
+fn a_signal_nobody_classed_goes_by_its_frequency() {
+    let label = |hz: f64| {
+        let mut line = pidgin("krakensdr", "uca-moving");
+        line["outcomes"][0]["envelope"]["detection"]["signal"]["center_freq_hz"] = json!(hz);
+        view(&[line], &Settings::default()).sensors[0].drawn[0].label.as_ref().unwrap().text.clone()
+    };
+    assert_eq!(
+        [433_920_000.0, 2_437_000_000.0, 27_500.0, 187.5].map(label),
+        ["433.92 MHz", "2.437 GHz", "27.5 kHz", "187.5 Hz"]
+    );
+}
+
+#[test]
 fn a_detection_stays_where_its_sensor_was_when_the_sensor_moves() {
     let from = |fixture: &str, id: &str, lat: f64| {
         let mut line = pidgin("sapient", fixture);
@@ -335,7 +411,7 @@ fn a_detection_stays_where_its_sensor_was_when_the_sensor_moves() {
         .iter()
         .map(|d| match d.mark {
             Mark::Between { from, .. } | Mark::Away { from, .. } => from.range_km.round(),
-            Mark::At(_) => panic!("no position was sent"),
+            Mark::At(_) | Mark::Near(_) => panic!("a direction or a distance was sent"),
         })
         .collect();
     // One degree of latitude is 111 km.
